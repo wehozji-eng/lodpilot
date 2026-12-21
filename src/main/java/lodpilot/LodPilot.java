@@ -20,8 +20,8 @@ import net.minecraft.world.entity.vehicle.AbstractBoat;
 import net.minecraft.world.phys.Vec3;
 
 public class LodPilot implements ClientModInitializer {
-    private static final int RANGE = 96;
-    private static final int MAX_NODES = 5000;   // limit pracy na jedno liczenie trasy
+    private static final int RANGE = 80;
+    private static final int MAX_NODES = 2500;   // limit pracy na jedno liczenie trasy
 
     private boolean active;
     private int[] goal;                 // null = jedź przed siebie
@@ -30,6 +30,8 @@ public class LodPilot implements ClientModInitializer {
     private int ticks;
     private float lastYaw;
     private double lineY;
+    private float course;           // zapamiętany kierunek jazdy
+    private int stuck, reverse;     // wykrywanie zaklinowania i cofanie
 
     private record Node(int x, int z, double cost, double priority, Node parent) {}
 
@@ -66,6 +68,8 @@ public class LodPilot implements ClientModInitializer {
         active = true;
         path = List.of();
         ticks = 0;
+        stuck = 0;
+        reverse = 0;
         say(text);
     }
 
@@ -106,10 +110,23 @@ public class LodPilot implements ClientModInitializer {
 
         int iceY = Mth.floor(pos.y - 0.5);
         float heading = v > 0.2 ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z)) : yaw;
-        if (ticks++ % 6 == 0) path = findPath(mc, pos, heading, iceY);
+        if (ticks == 0) course = yaw;
+
+        // po uderzeniu: cofnij kawałek, obracając się, i spróbuj jeszcze raz
+        if (reverse > 0) {
+            ticks++;
+            if (--reverse == 0) path = findPath(mc, pos, course, iceY);
+            boolean toLeft = Mth.wrapDegrees(course - yaw) < 0;
+            keys(mc, false, true, toLeft && turnRate > -4, !toLeft && turnRate < 4);
+            return;
+        }
+        stuck = v < 0.04 ? stuck + 1 : 0;
+        if (stuck > 30) { stuck = 0; reverse = 25; }
+
+        if (ticks++ % 10 == 0 || path.size() < 3) path = findPath(mc, pos, course, iceY);
 
         if (path.size() < 3) {          // brak drogi: hamuj
-            keys(mc, false, v > 0.05, false, false);
+            keys(mc, false, true, false, false);
             return;
         }
 
@@ -139,14 +156,19 @@ public class LodPilot implements ClientModInitializer {
         double ax = aim.x + 0.5 - pos.x, az = aim.z + 0.5 - pos.z;
         double len = Math.max(0.001, Math.hypot(ax, az));
         double ex = ax / len * limit - vel.x * 0.85, ez = az / len * limit - vel.z * 0.85;
-        double wanted = Math.toDegrees(Math.atan2(-ex, ez));
+        double aimYaw = Math.toDegrees(Math.atan2(-ax, az));
+        // dziób najwyżej 50° od kierunku trasy, żeby łódka nie wpadała w obroty
+        double correction = Mth.wrapDegrees(Math.toDegrees(Math.atan2(-ex, ez)) - aimYaw);
+        double wanted = aimYaw + Mth.clamp(correction, -50, 50);
         double error = Mth.wrapDegrees(wanted - yaw);
+        course += Mth.clamp(Mth.wrapDegrees((float) aimYaw - course), -6f, 6f);
         // łódka po puszczeniu klawisza dalej się obraca, więc kontruj zawczasu
         double steer = error - turnRate - turnRate * Math.abs(turnRate) / 2;
 
         boolean up = Math.abs(error) < 40 && Math.hypot(ex, ez) > 0.03;
         boolean down = !up && v > limit * 1.05 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
-        keys(mc, up, down, steer < -4, steer > 4);
+        // ogranicz prędkość obrotu
+        keys(mc, up, down, steer < -4 && turnRate > -6, steer > 4 && turnRate < 6);
         lineY = iceY + 1.2;
     }
 
@@ -155,7 +177,7 @@ public class LodPilot implements ClientModInitializer {
         double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
         double len = Math.hypot(dx, dz);
         if (len < 1) return true;
-        double px = -dz / len * 0.9, pz = dx / len * 0.9;
+        double px = -dz / len * 0.75, pz = dx / len * 0.75;
         for (double d = 1; d <= len; d += 0.5) {
             double x = pos.x + dx * d / len, z = pos.z + dz * d / len;
             for (int side = -1; side <= 1; side++)
@@ -260,12 +282,12 @@ public class LodPilot implements ClientModInitializer {
         if (done.containsKey(k)) return done.get(k);
         byte result = 0;
         search:
-        for (int r = 1; r <= 3; r++)
+        for (int r = 1; r <= 2; r++)
             for (int ox = -r; ox <= r; ox++)
                 for (int oz = -r; oz <= r; oz++) {
                     if (Math.max(Math.abs(ox), Math.abs(oz)) != r) continue;
                     if (!free(mc, cache, x + ox, z + oz, y)) {
-                        result = (byte) (r == 1 ? 12 : r == 2 ? 4 : 1);
+                        result = (byte) (r == 1 ? 12 : 3);
                         break search;
                     }
                 }
