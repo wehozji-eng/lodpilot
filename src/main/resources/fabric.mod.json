@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "lodpilot",
+  "version": "1.0.0",
+  "name": "LodPilot",
+  "environment": "client",
+  "entrypoints": { "client": ["lodpilot.LodPilot"] },
+  "depends": { "minecraft": "1.21.4", "fabricloader": ">=0.16.14", "fabric-api": "*" }
+}
