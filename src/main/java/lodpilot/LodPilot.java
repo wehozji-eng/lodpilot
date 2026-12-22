@@ -154,8 +154,11 @@ public class LodPilot implements ClientModInitializer {
             keys(mc, false, true, toLeft && turnRate > -4, !toLeft && turnRate < 4);
             return;
         }
-        stuck = (v < 0.05 && ticks > 60) ? stuck + 1 : 0;
-        if (stuck > 25) { stuck = 0; reverse = 20; }
+        // ktoś dotyka łódki (inna łódka lub gracz tuż obok): to nie ściana, jedź dalej i nie cofaj
+        boolean touched = !mc.level.getEntities(boat, boat.getBoundingBox().inflate(1.5),
+                e -> e != mc.player && (e instanceof AbstractBoat || e instanceof net.minecraft.world.entity.player.Player)).isEmpty();
+        stuck = (v < 0.05 && ticks > 60 && !touched) ? stuck + 1 : 0;
+        if (stuck > (path.size() >= 3 ? 60 : 25)) { stuck = 0; reverse = 20; }
 
         // trasa liczona po kawałku, żeby nie robić skoku w klatkach
         if (search == null) search = new Search(pos, course, iceY);
