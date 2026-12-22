@@ -121,7 +121,7 @@ public class LodPilot implements ClientModInitializer {
                 : Math.hypot(goal[0] + 0.5 - pos.x, goal[1] + 0.5 - pos.z);
         if (goalDist < 4) { stop(mc, "Dojechałem."); return; }
 
-        int iceY = Mth.floor(pos.y - 0.5);
+        int iceY = findIceY(mc, pos);
         float heading = v > 0.2 ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z)) : yaw;
         if (ticks == 0) course = mc.player.getYRot();   // jedź tam, gdzie patrzysz
         if (iceY != cacheY || ++cacheAge > 200) {
@@ -139,17 +139,22 @@ public class LodPilot implements ClientModInitializer {
             keys(mc, false, true, toLeft && turnRate > -4, !toLeft && turnRate < 4);
             return;
         }
-        stuck = (v < 0.04 && ticks > 80) ? stuck + 1 : 0;
-        if (stuck > 40) { stuck = 0; reverse = 25; }
+        stuck = (v < 0.05 && ticks > 60) ? stuck + 1 : 0;
+        if (stuck > 25) { stuck = 0; reverse = 20; }
 
         // trasa liczona po kawałku, żeby nie robić skoku w klatkach
         if (search == null) search = new Search(pos, course, iceY);
         ticks++;
         if (search.step(mc, 350)) { path = search.build(); search = null; }
 
-        if (path.size() < 3) {          // brak drogi: hamuj
-            keys(mc, false, false, false, false);   // brak trasy: puść gaz i toczy się dalej
-            return;
+        // brak trasy (np. tuż po uderzeniu): jedź powoli przed siebie zamiast stawać
+        boolean limp = path.size() < 3;
+        if (limp) {
+            int x0 = Mth.floor(pos.x), z0 = Mth.floor(pos.z);
+            double cx = -Math.sin(Math.toRadians(course)), cz = Math.cos(Math.toRadians(course));
+            path = List.of(new Node(x0, z0, 0, 0, null),
+                    new Node(Mth.floor(pos.x + cx * 4), Mth.floor(pos.z + cz * 4), 0, 0, null),
+                    new Node(Mth.floor(pos.x + cx * 8), Mth.floor(pos.z + cz * 8), 0, 0, null));
         }
 
         int near = 0;
@@ -168,6 +173,7 @@ public class LodPilot implements ClientModInitializer {
                 .getBlock().getFriction();
         double drag = friction > 0.9 ? 1 - friction : 0.02;
         double limit = Math.min(maxSpeed / 20, cornerSpeed / 20 + drag * 2.0 * Math.max(0, clearDist - 2));
+        if (limp) limit = Math.min(limit, 0.6);
 
         // celuj bliżej przy małej prędkości, dalej przy dużej
         double lookahead = 4 + v * 10;
@@ -190,6 +196,16 @@ public class LodPilot implements ClientModInitializer {
         // łódka po puszczeniu klawisza dalej się obraca, więc kontruj zawczasu
         double steer = error - turnRate - turnRate * Math.abs(turnRate) / 2;
 
+        // łódka obrócona tyłem do kierunku jazdy: obróć ją z powrotem i nie jedź w złą stronę
+        double toCourse = Mth.wrapDegrees(course - yaw);
+        if (Math.abs(toCourse) > 110) {
+            steerDir = 0;
+            steerHold = 0;
+            keys(mc, false, false, toCourse < 0 && turnRate > -10, toCourse > 0 && turnRate < 10);
+            lineY = iceY + 1.2;
+            return;
+        }
+
         boolean up = Math.abs(error) < 60 && Math.hypot(ex, ez) > 0.03;
         boolean down = !up && v > limit * 1.2 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
         // jak człowiek: trzymaj klawisz skrętu kilka ticków i puszczaj dopiero, gdy kierunek się zgadza
@@ -201,6 +217,15 @@ public class LodPilot implements ClientModInitializer {
         if (want == steerDir) steerHold++; else { steerDir = want; steerHold = 0; }
         keys(mc, up, down, want < 0 && turnRate > -8, want > 0 && turnRate < 8);
         lineY = iceY + 1.2;
+    }
+
+    /** Wysokość lodu pod łódką; odporna na podskoki po uderzeniu. */
+    private int findIceY(Minecraft mc, Vec3 pos) {
+        int y0 = Mth.floor(pos.y - 0.5);
+        for (int dy = 0; dy <= 2; dy++)
+            if (mc.level.getBlockState(BlockPos.containing(pos.x, y0 - dy + 0.5, pos.z)).is(BlockTags.ICE))
+                return y0 - dy;
+        return y0;
     }
 
     /** Czy cała szerokość łódki przejdzie po prostej od pos do punktu n. */
