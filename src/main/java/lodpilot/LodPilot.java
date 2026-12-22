@@ -30,7 +30,7 @@ public class LodPilot implements ClientModInitializer {
     private int ticks;
     private float lastYaw;
     private double lineY;
-    private double cornerSpeed = 30;   // bloki/s na zakręcie, zmiana: #zakret n
+    private double cornerSpeed = 26;   // bloki/s na zakręcie, zmiana: #zakret n
     private float course;           // zapamiętany kierunek jazdy
     private int stuck, reverse;     // wykrywanie zaklinowania i cofanie
     // pamięć podręczna terenu: nie pytamy świata o te same bloki w kółko (to ścinało grę)
@@ -38,6 +38,9 @@ public class LodPilot implements ClientModInitializer {
     private final Long2ByteOpenHashMap penaltyCache = new Long2ByteOpenHashMap();
     private int cacheY = Integer.MIN_VALUE, cacheAge;
     private boolean showLine = true;    // czerwona linia trasy: #linia
+    private boolean auto = true;         // sam startuje po wsiadaniu: #auto
+    private int boardTicks;             // ile ticków siedzisz w łódce
+    private static final int AUTO_DELAY = 62;   // 3,1 s
     private Search search;              // trasa liczona po kawałku w kolejnych tickach
     private int steerDir, steerHold;    // płynne, ludzkie trzymanie klawiszy skrętu
 
@@ -66,8 +69,9 @@ public class LodPilot implements ClientModInitializer {
                 case "speed" -> { maxSpeed = Double.parseDouble(a[1]); say("Limit: " + maxSpeed); }
                 case "zakret" -> { cornerSpeed = Double.parseDouble(a[1]); say("Na zakrętach: " + cornerSpeed); }
                 case "linia" -> { showLine = !showLine; say("Linia trasy: " + (showLine ? "włączona" : "wyłączona")); }
+                case "auto" -> { auto = !auto; say("Auto-start po wsiadaniu: " + (auto ? "włączony" : "wyłączony")); }
                 case "stop" -> stop(mc, "Stop.");
-                default -> say("#lod, #goto x z, #speed n, #zakret n, #linia, #stop");
+                default -> say("#lod, #goto x z, #speed n, #zakret n, #linia, #auto, #stop");
             }
         } catch (RuntimeException e) {
             say("Zła komenda. #lod, #goto x z, #speed n, #stop");
@@ -105,7 +109,18 @@ public class LodPilot implements ClientModInitializer {
         say(why);
     }
 
+    private void autoCheck(Minecraft mc) {
+        boolean inBoat = auto && mc.player != null && mc.level != null
+                && mc.player.getVehicle() instanceof AbstractBoat;
+        if (!inBoat) { boardTicks = 0; return; }
+        if (++boardTicks == AUTO_DELAY && !active) {
+            goal = null;
+            start("Auto-start: jadę przed siebie.");
+        }
+    }
+
     private void tick(Minecraft mc) {
+        autoCheck(mc);
         if (!active) return;
         if (mc.player == null || mc.level == null) { active = false; keys(mc, false, false, false, false); return; }
         if (!(mc.player.getVehicle() instanceof AbstractBoat boat)) { stop(mc, "Nie siedzisz w łódce."); return; }
@@ -145,9 +160,13 @@ public class LodPilot implements ClientModInitializer {
         // trasa liczona po kawałku, żeby nie robić skoku w klatkach
         if (search == null) search = new Search(pos, course, iceY);
         ticks++;
-        if (search.step(mc, 350)) { path = search.build(); search = null; }
+        if (search.step(mc, 600)) { path = search.build(); search = null; }
 
         // brak trasy (np. tuż po uderzeniu): jedź powoli przed siebie zamiast stawać
+        if (path.size() < 3 && ticks < 30) {      // czekaj na pierwszą trasę
+            keys(mc, false, false, false, false);
+            return;
+        }
         boolean limp = path.size() < 3;
         if (limp) {
             int x0 = Mth.floor(pos.x), z0 = Mth.floor(pos.z);
@@ -172,7 +191,7 @@ public class LodPilot implements ClientModInitializer {
         double friction = mc.level.getBlockState(BlockPos.containing(pos.x, iceY + 0.5, pos.z))
                 .getBlock().getFriction();
         double drag = friction > 0.9 ? 1 - friction : 0.02;
-        double limit = Math.min(maxSpeed / 20, cornerSpeed / 20 + drag * 2.0 * Math.max(0, clearDist - 2));
+        double limit = Math.min(maxSpeed / 20, cornerSpeed / 20 + drag * 1.6 * Math.max(0, clearDist - 2));
         if (limp) limit = Math.min(limit, 0.6);
 
         // celuj bliżej przy małej prędkości, dalej przy dużej
@@ -207,15 +226,8 @@ public class LodPilot implements ClientModInitializer {
         }
 
         boolean up = Math.abs(error) < 60 && Math.hypot(ex, ez) > 0.03;
-        boolean down = !up && v > limit * 1.2 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
-        // jak człowiek: trzymaj klawisz skrętu kilka ticków i puszczaj dopiero, gdy kierunek się zgadza
-        steer += 1.0 * Math.sin(ticks * 0.21);
-        int want;
-        if (steerDir < 0 && (steerHold < 3 || steer < -1.5)) want = -1;
-        else if (steerDir > 0 && (steerHold < 3 || steer > 1.5)) want = 1;
-        else want = steer < -6 ? -1 : steer > 6 ? 1 : 0;
-        if (want == steerDir) steerHold++; else { steerDir = want; steerHold = 0; }
-        keys(mc, up, down, want < 0 && turnRate > -8, want > 0 && turnRate < 8);
+        boolean down = !up && v > limit * 1.1 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
+        keys(mc, up, down, steer < -4 && turnRate > -8, steer > 4 && turnRate < 8);
         lineY = iceY + 1.2;
     }
 
@@ -233,7 +245,7 @@ public class LodPilot implements ClientModInitializer {
         double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
         double len = Math.hypot(dx, dz);
         if (len < 1) return true;
-        double px = -dz / len * 0.75, pz = dx / len * 0.75;
+        double px = -dz / len * 0.95, pz = dx / len * 0.95;
         for (double d = 1; d <= len; d += 0.8) {
             double x = pos.x + dx * d / len, z = pos.z + dz * d / len;
             for (int side = -1; side <= 1; side++)
@@ -359,12 +371,12 @@ public class LodPilot implements ClientModInitializer {
         if (done.containsKey(k)) return done.get(k);
         byte result = 0;
         search:
-        for (int r = 1; r <= 2; r++)
+        for (int r = 1; r <= 3; r++)
             for (int ox = -r; ox <= r; ox++)
                 for (int oz = -r; oz <= r; oz++) {
                     if (Math.max(Math.abs(ox), Math.abs(oz)) != r) continue;
                     if (!free(mc, cache, x + ox, z + oz, y)) {
-                        result = (byte) (r == 1 ? 12 : 3);
+                        result = (byte) (r == 1 ? 14 : r == 2 ? 6 : 2);
                         break search;
                     }
                 }
