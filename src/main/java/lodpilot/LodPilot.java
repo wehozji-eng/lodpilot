@@ -37,7 +37,9 @@ public class LodPilot implements ClientModInitializer {
     private final Long2ByteOpenHashMap terrain = new Long2ByteOpenHashMap();
     private final Long2ByteOpenHashMap penaltyCache = new Long2ByteOpenHashMap();
     private int cacheY = Integer.MIN_VALUE, cacheAge;
-    private boolean showLine;           // czerwona linia trasy: #linia
+    private boolean showLine = true;    // czerwona linia trasy: #linia
+    private Search search;              // trasa liczona po kawałku w kolejnych tickach
+    private int steerDir, steerHold;    // płynne, ludzkie trzymanie klawiszy skrętu
 
     private record Node(int x, int z, double cost, double priority, Node parent) {}
 
@@ -78,6 +80,9 @@ public class LodPilot implements ClientModInitializer {
         ticks = 0;
         stuck = 0;
         reverse = 0;
+        search = null;
+        steerDir = 0;
+        steerHold = 0;
         say(text);
     }
 
@@ -118,7 +123,7 @@ public class LodPilot implements ClientModInitializer {
 
         int iceY = Mth.floor(pos.y - 0.5);
         float heading = v > 0.2 ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z)) : yaw;
-        if (ticks == 0) course = yaw;
+        if (ticks == 0) course = mc.player.getYRot();   // jedź tam, gdzie patrzysz
         if (iceY != cacheY || ++cacheAge > 200) {
             terrain.clear();
             penaltyCache.clear();
@@ -129,20 +134,21 @@ public class LodPilot implements ClientModInitializer {
         // po uderzeniu: cofnij kawałek, obracając się, i spróbuj jeszcze raz
         if (reverse > 0) {
             ticks++;
-            if (--reverse == 0) path = findPath(mc, pos, course, iceY);
+            if (--reverse == 0) { path = List.of(); search = null; }
             boolean toLeft = Mth.wrapDegrees(course - yaw) < 0;
             keys(mc, false, true, toLeft && turnRate > -4, !toLeft && turnRate < 4);
             return;
         }
-        stuck = v < 0.04 ? stuck + 1 : 0;
-        if (stuck > 30) { stuck = 0; reverse = 25; }
+        stuck = (v < 0.04 && ticks > 80) ? stuck + 1 : 0;
+        if (stuck > 40) { stuck = 0; reverse = 25; }
 
-        boolean refresh = ticks % 10 == 0 || (path.size() < 3 && ticks % 4 == 0);
+        // trasa liczona po kawałku, żeby nie robić skoku w klatkach
+        if (search == null) search = new Search(pos, course, iceY);
         ticks++;
-        if (refresh) path = findPath(mc, pos, course, iceY);
+        if (search.step(mc, 350)) { path = search.build(); search = null; }
 
         if (path.size() < 3) {          // brak drogi: hamuj
-            keys(mc, false, true, false, false);
+            keys(mc, false, false, false, false);   // brak trasy: puść gaz i toczy się dalej
             return;
         }
 
@@ -186,8 +192,14 @@ public class LodPilot implements ClientModInitializer {
 
         boolean up = Math.abs(error) < 60 && Math.hypot(ex, ez) > 0.03;
         boolean down = !up && v > limit * 1.2 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
-        // ogranicz prędkość obrotu
-        keys(mc, up, down, steer < -4 && turnRate > -8, steer > 4 && turnRate < 8);
+        // jak człowiek: trzymaj klawisz skrętu kilka ticków i puszczaj dopiero, gdy kierunek się zgadza
+        steer += 1.0 * Math.sin(ticks * 0.21);
+        int want;
+        if (steerDir < 0 && (steerHold < 3 || steer < -1.5)) want = -1;
+        else if (steerDir > 0 && (steerHold < 3 || steer > 1.5)) want = 1;
+        else want = steer < -6 ? -1 : steer > 6 ? 1 : 0;
+        if (want == steerDir) steerHold++; else { steerDir = want; steerHold = 0; }
+        keys(mc, up, down, want < 0 && turnRate > -8, want > 0 && turnRate < 8);
         lineY = iceY + 1.2;
     }
 
@@ -233,53 +245,74 @@ public class LodPilot implements ClientModInitializer {
         return ((long) x << 32) | (z & 0xffffffffL);
     }
 
-    private List<Node> findPath(Minecraft mc, Vec3 pos, float yaw, int iceY) {
-        int sx = Mth.floor(pos.x), sz = Mth.floor(pos.z);
-        double fx = -Math.sin(Math.toRadians(yaw)), fz = Math.cos(Math.toRadians(yaw));
-        Long2ByteOpenHashMap cache = terrain;
-        Long2ByteOpenHashMap penalties = penaltyCache;
-        Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
-        best.defaultReturnValue(Double.MAX_VALUE);
-        int expanded = 0;
-        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::priority));
-        Node start = new Node(sx, sz, 0, 0, null), result = start;
+    /** Szukanie trasy rozłożone na kilka ticków (po `budget` pól na tick). */
+    private final class Search {
+        final Vec3 pos;
+        final int sx, sz, iceY;
+        final double fx, fz;
+        final Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
+        final PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::priority));
+        Node result;
         double resultScore = -Double.MAX_VALUE;
-        open.add(start);
-        best.put(key(sx, sz), 0.0);
+        int expanded;
+        boolean found;
 
-        while (!open.isEmpty() && expanded < MAX_NODES) {
-            Node n = open.poll();
-            if (n.cost > best.get(key(n.x, n.z))) continue;
-            expanded++;
+        Search(Vec3 pos, float yaw, int iceY) {
+            this.pos = pos;
+            this.iceY = iceY;
+            sx = Mth.floor(pos.x);
+            sz = Mth.floor(pos.z);
+            fx = -Math.sin(Math.toRadians(yaw));
+            fz = Math.cos(Math.toRadians(yaw));
+            best.defaultReturnValue(Double.MAX_VALUE);
+            result = new Node(sx, sz, 0, 0, null);
+            open.add(result);
+            best.put(key(sx, sz), 0.0);
+        }
 
-            double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
-            double score = goal == null
-                    ? dx * fx + dz * fz + 0.6 * Math.hypot(dx, dz)
-                    : -Math.hypot(goal[0] - n.x, goal[1] - n.z);
-            if (score > resultScore) { result = n; resultScore = score; }
-            if (goal != null && n.x == goal[0] && n.z == goal[1]) { result = n; break; }
+        /** @return true, gdy trasa jest gotowa */
+        boolean step(Minecraft mc, int budget) {
+            Long2ByteOpenHashMap cache = terrain, penalties = penaltyCache;
+            int done = 0;
+            while (!open.isEmpty() && expanded < MAX_NODES && done < budget) {
+                Node n = open.poll();
+                if (n.cost > best.get(key(n.x, n.z))) continue;
+                expanded++;
+                done++;
 
-            for (int ox = -1; ox <= 1; ox++) for (int oz = -1; oz <= 1; oz++) {
-                if (ox == 0 && oz == 0) continue;
-                int x = n.x + ox, z = n.z + oz;
-                if (Math.abs(x - sx) > RANGE || Math.abs(z - sz) > RANGE) continue;
-                if (!free(mc, cache, x, z, iceY)) continue;
-                if (ox != 0 && oz != 0 && (!free(mc, cache, x, n.z, iceY) || !free(mc, cache, n.x, z, iceY))) continue;
-                double tx = x + 0.5 - pos.x, tz = z + 0.5 - pos.z;
-                if (tx * fx + tz * fz < -1.5 && Math.hypot(tx, tz) < 8) continue;   // bez zawracania w miejscu
+                double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
+                double score = goal == null
+                        ? dx * fx + dz * fz + 0.6 * Math.hypot(dx, dz)
+                        : -Math.hypot(goal[0] - n.x, goal[1] - n.z);
+                if (score > resultScore) { result = n; resultScore = score; }
+                if (goal != null && n.x == goal[0] && n.z == goal[1]) { result = n; return true; }
 
-                double cost = n.cost + Math.hypot(ox, oz) + penalty(mc, cache, penalties, x, z, iceY);
-                if (cost < best.get(key(x, z))) {
-                    best.put(key(x, z), cost);
-                    // bez celu przeszukuj najpierw to, co przed łódką
-                    double h = goal == null ? -0.8 * (tx * fx + tz * fz) : Math.hypot(goal[0] - x, goal[1] - z);
-                    open.add(new Node(x, z, cost, cost + h, n));
+                for (int ox = -1; ox <= 1; ox++) for (int oz = -1; oz <= 1; oz++) {
+                    if (ox == 0 && oz == 0) continue;
+                    int x = n.x + ox, z = n.z + oz;
+                    if (Math.abs(x - sx) > RANGE || Math.abs(z - sz) > RANGE) continue;
+                    if (!free(mc, cache, x, z, iceY)) continue;
+                    if (ox != 0 && oz != 0 && (!free(mc, cache, x, n.z, iceY) || !free(mc, cache, n.x, z, iceY))) continue;
+                    double tx = x + 0.5 - pos.x, tz = z + 0.5 - pos.z;
+                    // nigdy nie zawracaj: bez celu trasa idzie tylko do przodu
+                    if (tx * fx + tz * fz < -1.5 && (goal == null || Math.hypot(tx, tz) < 8)) continue;
+
+                    double cost = n.cost + Math.hypot(ox, oz) + penalty(mc, cache, penalties, x, z, iceY);
+                    if (cost < best.get(key(x, z))) {
+                        best.put(key(x, z), cost);
+                        double h = goal == null ? -0.8 * (tx * fx + tz * fz) : Math.hypot(goal[0] - x, goal[1] - z);
+                        open.add(new Node(x, z, cost, cost + h, n));
+                    }
                 }
             }
+            return open.isEmpty() || expanded >= MAX_NODES;
         }
-        LinkedList<Node> out = new LinkedList<>();
-        for (Node n = result; n != null; n = n.parent) out.addFirst(n);
-        return new ArrayList<>(out);
+
+        List<Node> build() {
+            LinkedList<Node> out = new LinkedList<>();
+            for (Node n = result; n != null; n = n.parent) out.addFirst(n);
+            return new ArrayList<>(out);
+        }
     }
 
     /** Lód (lód, zbity, niebieski, oszroniony) i nic kolizyjnego nad nim. */
