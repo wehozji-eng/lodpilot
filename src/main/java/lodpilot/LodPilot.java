@@ -21,28 +21,37 @@ import net.minecraft.world.phys.Vec3;
 
 public class LodPilot implements ClientModInitializer {
     private static final int RANGE = 80;
-    private static final int MAX_NODES = 1800;   // limit pracy na jedno liczenie trasy
+    private static final int MAX_NODES = 1800;      // limit pracy na jedno liczenie trasy
+    private static final int HORIZON = 45;          // ile ticków do przodu przewidujemy (ok. 2,2 s)
+    private static final int[] SWITCH_AT = { 5, 12, 24 };
+    private static final int AUTO_DELAY = 62;       // 3,1 s od wsiadnięcia
+    private static final double[] LX = { -1, -1, 1, 1, 0, 0, -1, 1 };
+    private static final double[] LZ = { -1, 1, -1, 1, -1, 1, 0, 0 };
 
-    private boolean active;
+    private boolean active;             // po #lod zostaje włączony aż do #stop
+    private boolean paused;             // chwilowo nie siedzisz w łódce
     private int[] goal;                 // null = jedź przed siebie
-    private double maxSpeed = 80;       // bloki/s, maksimum łódki na niebieskim lodzie
+    private double maxSpeed = 80;       // bloki/s, #speed n
+    private double safety = 0.75;       // pół szerokości łódki z zapasem, #zapas n
     private List<Node> path = List.of();
     private int ticks;
     private float lastYaw;
     private double lineY;
-    private double cornerSpeed = 26;   // bloki/s na zakręcie, zmiana: #zakret n
-    private float course;           // zapamiętany kierunek jazdy
-    private int stuck, reverse;     // wykrywanie zaklinowania i cofanie
-    // pamięć podręczna terenu: nie pytamy świata o te same bloki w kółko (to ścinało grę)
+    private float course;               // zapamiętany kierunek jazdy
+    private int stuck, reverse;         // wykrywanie zaklinowania i cofanie
     private final Long2ByteOpenHashMap terrain = new Long2ByteOpenHashMap();
     private final Long2ByteOpenHashMap penaltyCache = new Long2ByteOpenHashMap();
     private int cacheY = Integer.MIN_VALUE, cacheAge;
     private boolean showLine = true;    // czerwona linia trasy: #linia
-    private boolean auto = true;         // sam startuje po wsiadaniu: #auto
+    private boolean auto = true;        // sam startuje po wsiadaniu: #auto
     private int boardTicks;             // ile ticków siedzisz w łódce
-    private static final int AUTO_DELAY = 62;   // 3,1 s
     private Search search;              // trasa liczona po kawałku w kolejnych tickach
-    private int steerDir, steerHold;    // płynne, ludzkie trzymanie klawiszy skrętu
+    private int lastS;                  // poprzedni skręt (-1, 0, 1), żeby nie szarpać
+    private boolean lastUp = true;
+
+    // trasa jako tablice: pozycje i długość od początku
+    private List<Node> routeFor = List.of();
+    private double[] rx = new double[0], rz = new double[0], rs = new double[0];
 
     private record Node(int x, int z, double cost, double priority, Node parent) {}
 
@@ -61,33 +70,38 @@ public class LodPilot implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         try {
             switch (a[0]) {
-                case "lod" -> { goal = null; start("Jadę przed siebie."); }
+                case "lod" -> { goal = null; start("Jadę przed siebie (działa aż do #stop)."); }
                 case "goto" -> {
                     goal = new int[] { Integer.parseInt(a[1]), Integer.parseInt(a[2]) };
                     start("Cel: " + goal[0] + ", " + goal[1]);
                 }
                 case "speed" -> { maxSpeed = Double.parseDouble(a[1]); say("Limit: " + maxSpeed); }
-                case "zakret" -> { cornerSpeed = Double.parseDouble(a[1]); say("Na zakrętach: " + cornerSpeed); }
+                case "zapas" -> { safety = Double.parseDouble(a[1]); say("Zapas łódki: " + safety + " (domyślnie 0.75)"); }
                 case "linia" -> { showLine = !showLine; say("Linia trasy: " + (showLine ? "włączona" : "wyłączona")); }
                 case "auto" -> { auto = !auto; say("Auto-start po wsiadaniu: " + (auto ? "włączony" : "wyłączony")); }
                 case "stop" -> stop(mc, "Stop.");
-                default -> say("#lod, #goto x z, #speed n, #zakret n, #linia, #auto, #stop");
+                default -> say("#lod, #goto x z, #speed n, #zapas n, #linia, #auto, #stop");
             }
         } catch (RuntimeException e) {
-            say("Zła komenda. #lod, #goto x z, #speed n, #stop");
+            say("Zła komenda. #lod, #goto x z, #speed n, #zapas n, #linia, #auto, #stop");
         }
     }
 
     private void start(String text) {
         active = true;
+        paused = false;
+        resetRun();
+        say(text);
+    }
+
+    private void resetRun() {
         path = List.of();
         ticks = 0;
         stuck = 0;
         reverse = 0;
         search = null;
-        steerDir = 0;
-        steerHold = 0;
-        say(text);
+        lastS = 0;
+        lastUp = true;
     }
 
     private void say(String s) {
@@ -110,10 +124,11 @@ public class LodPilot implements ClientModInitializer {
     }
 
     private void autoCheck(Minecraft mc) {
-        boolean inBoat = auto && mc.player != null && mc.level != null
+        boolean inBoat = mc.player != null && mc.level != null
                 && mc.player.getVehicle() instanceof AbstractBoat;
         if (!inBoat) { boardTicks = 0; return; }
-        if (++boardTicks == AUTO_DELAY && !active) {
+        boardTicks++;
+        if (auto && boardTicks == AUTO_DELAY && !active) {
             goal = null;
             start("Auto-start: jadę przed siebie.");
         }
@@ -122,8 +137,16 @@ public class LodPilot implements ClientModInitializer {
     private void tick(Minecraft mc) {
         autoCheck(mc);
         if (!active) return;
-        if (mc.player == null || mc.level == null) { active = false; keys(mc, false, false, false, false); return; }
-        if (!(mc.player.getVehicle() instanceof AbstractBoat boat)) { stop(mc, "Nie siedzisz w łódce."); return; }
+        if (mc.player == null || mc.level == null) return;     // zostaje włączony
+        if (!(mc.player.getVehicle() instanceof AbstractBoat boat)) {
+            if (!paused) { paused = true; keys(mc, false, false, false, false); }
+            return;                                            // wznowi po wsiadnięciu
+        }
+        if (paused) {
+            if (boardTicks < AUTO_DELAY) return;               // poczekaj 3,1 s od wsiadnięcia
+            paused = false;
+            resetRun();
+        }
 
         Vec3 pos = boat.position();
         float yaw = boat.getYRot();
@@ -137,7 +160,6 @@ public class LodPilot implements ClientModInitializer {
         if (goalDist < 4) { stop(mc, "Dojechałem."); return; }
 
         int iceY = findIceY(mc, pos);
-        float heading = v > 0.2 ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z)) : yaw;
         if (ticks == 0) course = mc.player.getYRot();   // jedź tam, gdzie patrzysz
         if (iceY != cacheY || ++cacheAge > 200) {
             terrain.clear();
@@ -146,7 +168,7 @@ public class LodPilot implements ClientModInitializer {
             cacheAge = 0;
         }
 
-        // po uderzeniu: cofnij kawałek, obracając się, i spróbuj jeszcze raz
+        // po uderzeniu w ścianę: cofnij kawałek, obracając się, i spróbuj jeszcze raz
         if (reverse > 0) {
             ticks++;
             if (--reverse == 0) { path = List.of(); search = null; }
@@ -156,7 +178,8 @@ public class LodPilot implements ClientModInitializer {
         }
         // ktoś dotyka łódki (inna łódka lub gracz tuż obok): to nie ściana, jedź dalej i nie cofaj
         boolean touched = !mc.level.getEntities(boat, boat.getBoundingBox().inflate(1.5),
-                e -> e != mc.player && (e instanceof AbstractBoat || e instanceof net.minecraft.world.entity.player.Player)).isEmpty();
+                e -> e != mc.player && (e instanceof AbstractBoat
+                        || e instanceof net.minecraft.world.entity.player.Player)).isEmpty();
         stuck = (v < 0.05 && ticks > 60 && !touched) ? stuck + 1 : 0;
         if (stuck > (path.size() >= 3 ? 60 : 25)) { stuck = 0; reverse = 20; }
 
@@ -165,73 +188,124 @@ public class LodPilot implements ClientModInitializer {
         ticks++;
         if (search.step(mc, 600)) { path = search.build(); search = null; }
 
-        // brak trasy (np. tuż po uderzeniu): jedź powoli przed siebie zamiast stawać
         if (path.size() < 3 && ticks < 30) {      // czekaj na pierwszą trasę
             keys(mc, false, false, false, false);
             return;
         }
-        boolean limp = path.size() < 3;
+        boolean limp = path.size() < 3;           // brak trasy: jedź prosto przed siebie
         if (limp) {
             int x0 = Mth.floor(pos.x), z0 = Mth.floor(pos.z);
             double cx = -Math.sin(Math.toRadians(course)), cz = Math.cos(Math.toRadians(course));
             path = List.of(new Node(x0, z0, 0, 0, null),
-                    new Node(Mth.floor(pos.x + cx * 4), Mth.floor(pos.z + cz * 4), 0, 0, null),
-                    new Node(Mth.floor(pos.x + cx * 8), Mth.floor(pos.z + cz * 8), 0, 0, null));
+                    new Node(Mth.floor(pos.x + cx * 8), Mth.floor(pos.z + cz * 8), 0, 0, null),
+                    new Node(Mth.floor(pos.x + cx * 16), Mth.floor(pos.z + cz * 16), 0, 0, null));
         }
+        if (routeFor != path) { buildRoute(); routeFor = path; }
 
+        // kierunek ogólny dla wyszukiwania trasy
         int near = 0;
-        for (int i = 1; i < path.size(); i++)
-            if (dist(path.get(i), pos) < dist(path.get(near), pos)) near = i;
+        for (int i = 1; i < rx.length; i++)
+            if (Math.hypot(rx[i] - pos.x, rz[i] - pos.z) < Math.hypot(rx[near] - pos.x, rz[near] - pos.z)) near = i;
+        int ahead = Math.min(near + 10, rx.length - 1);
+        double aimYaw = Math.toDegrees(Math.atan2(-(rx[ahead] - pos.x), rz[ahead] - pos.z));
+        course += Mth.clamp(Mth.wrapDegrees((float) aimYaw - course), -6f, 6f);
 
-        // najdalszy punkt trasy, do którego da się dojechać po prostej
-        Long2ByteOpenHashMap cache = terrain;
-        int far = Math.min(near + 2, path.size() - 1);
-        while (far + 3 < path.size() && clear(mc, cache, pos, path.get(far + 3), iceY)) far += 3;   // grubo
-        while (far + 1 < path.size() && clear(mc, cache, pos, path.get(far + 1), iceY)) far++;      // dokładnie
-        double clearDist = Math.min(dist(path.get(far), pos), goalDist);
-
-        // im mniej wolnej drogi, tym wolniej (lód wytraca prędkość bardzo powoli)
+        // --- sterowanie: przewiduj tor łódki (z poślizgiem) i wybierz najlepszy ---
         double friction = mc.level.getBlockState(BlockPos.containing(pos.x, iceY + 0.5, pos.z))
                 .getBlock().getFriction();
-        double drag = friction > 0.9 ? 1 - friction : 0.02;
-        double limit = Math.min(maxSpeed / 20, cornerSpeed / 20 + drag * 1.6 * Math.max(0, clearDist - 2));
-        if (limp) limit = Math.min(limit, 0.6);
-
-        // celuj bliżej przy małej prędkości, dalej przy dużej
-        double lookahead = 4 + v * 10;
-        int i = near;
-        while (i < far && dist(path.get(i), pos) < lookahead) i++;
-        // linia wyścigowa: celuj w najdalszy widoczny punkt, czyli wchodź w zakręt wcześnie
-        if (v > 0.3) i = far;
-        Node aim = path.get(i);
-
-        // ster według różnicy między chcianą a obecną prędkością (kontra na poślizg)
-        double ax = aim.x + 0.5 - pos.x, az = aim.z + 0.5 - pos.z;
-        double len = Math.max(0.001, Math.hypot(ax, az));
-        double ex = ax / len * limit - vel.x * 0.85, ez = az / len * limit - vel.z * 0.85;
-        double aimYaw = Math.toDegrees(Math.atan2(-ax, az));
-        // dziób najwyżej 65° od kierunku trasy, żeby łódka nie wpadała w obroty
-        double correction = Mth.wrapDegrees(Math.toDegrees(Math.atan2(-ex, ez)) - aimYaw);
-        double wanted = aimYaw + Mth.clamp(correction, -65, 65);
-        double error = Mth.wrapDegrees(wanted - yaw);
-        course += Mth.clamp(Mth.wrapDegrees((float) aimYaw - course), -6f, 6f);
-        // łódka po puszczeniu klawisza dalej się obraca, więc kontruj zawczasu
-        double steer = error - turnRate - turnRate * Math.abs(turnRate) / 2;
-
-        // łódka obrócona tyłem do kierunku jazdy: obróć ją z powrotem i nie jedź w złą stronę
-        double toCourse = Mth.wrapDegrees(course - yaw);
-        if (Math.abs(toCourse) > 110) {
-            steerDir = 0;
-            steerHold = 0;
-            keys(mc, false, false, toCourse < 0 && turnRate > -10, toCourse > 0 && turnRate < 10);
-            lineY = iceY + 1.2;
-            return;
+        double maxV = maxSpeed / 20.0;
+        double bestScore = -Double.MAX_VALUE;
+        int bestS = 0;
+        boolean bestUp = true;
+        for (int s1 = -1; s1 <= 1; s1++) for (int s2 = -1; s2 <= 1; s2++) {
+            int[] switches = s1 == s2 ? new int[] { HORIZON } : SWITCH_AT;
+            for (int t1 : switches) for (int u = 0; u < 2; u++) {
+                boolean up = u == 0;
+                double score = simulate(mc, pos.x, pos.z, vel.x, vel.z, yaw, turnRate, friction,
+                        iceY, s1, t1, s2, up, maxV);
+                if (s1 == lastS && up == lastUp) score += 1.5;     // bez zbędnego szarpania
+                if (score > bestScore) { bestScore = score; bestS = s1; bestUp = up; }
+            }
         }
-
-        boolean up = Math.abs(error) < 60 && Math.hypot(ex, ez) > 0.03;
-        boolean down = !up && v > limit * 1.1 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
-        keys(mc, up, down, steer < -4 && turnRate > -8, steer > 4 && turnRate < 8);
+        lastS = bestS;
+        lastUp = bestUp;
+        keys(mc, bestUp, false, bestS < 0, bestS > 0);
         lineY = iceY + 1.2;
+    }
+
+    /**
+     * Symulacja łódki jak w grze: tarcie lodu, obrót z bezwładnością, ciąg do przodu.
+     * Zwraca ocenę: im dalej po trasie i im bezpieczniej, tym lepiej; uderzenie = wielka kara.
+     */
+    private double simulate(Minecraft mc, double x, double z, double vx, double vz, double yaw, double yawRate,
+                            double fr, int iceY, int s1, int t1, int s2, boolean up, double maxV) {
+        double soft = 0;
+        for (int t = 0; t < HORIZON; t++) {
+            int s = t < t1 ? s1 : s2;
+            vx *= fr;
+            vz *= fr;
+            yawRate = yawRate * fr + s;
+            yaw += yawRate;
+            boolean thrust = up && Math.hypot(vx, vz) < maxV;
+            double f = thrust ? 0.04 : (s != 0 ? 0.005 : 0);
+            double rad = Math.toRadians(yaw);
+            vx += -Math.sin(rad) * f;
+            vz += Math.cos(rad) * f;
+            x += vx;
+            z += vz;
+            int hit = hull(mc, x, z, yaw, iceY);
+            if (hit == 2) return progress(x, z) - 400 + 2 * t - soft;
+            if (hit == 1) soft += 2.0;
+        }
+        return progress(x, z) - soft;
+    }
+
+    /** 0 = czysto, 1 = blisko przeszkody, 2 = uderzenie. */
+    private int hull(Minecraft mc, double x, double z, double yaw, int y) {
+        double rad = Math.toRadians(yaw), sn = Math.sin(rad), cs = Math.cos(rad);
+        if (!probe(mc, x, z, sn, cs, safety, y)) return 2;
+        return probe(mc, x, z, sn, cs, safety + 0.35, y) ? 0 : 1;
+    }
+
+    private boolean probe(Minecraft mc, double x, double z, double sn, double cs, double h, int y) {
+        for (int i = 0; i < 8; i++) {
+            double lx = LX[i] * h, lz = LZ[i] * h;
+            double px = x + lx * cs - lz * sn;
+            double pz = z + lx * sn + lz * cs;
+            if (!free(mc, terrain, Mth.floor(px), Mth.floor(pz), y)) return false;
+        }
+        return true;
+    }
+
+    private void buildRoute() {
+        int n = path.size();
+        rx = new double[n];
+        rz = new double[n];
+        rs = new double[n];
+        double s = 0;
+        for (int i = 0; i < n; i++) {
+            rx[i] = path.get(i).x + 0.5;
+            rz[i] = path.get(i).z + 0.5;
+            if (i > 0) s += Math.hypot(rx[i] - rx[i - 1], rz[i] - rz[i - 1]);
+            rs[i] = s;
+        }
+    }
+
+    /** Ile trasy już pokonano w danym punkcie (z lekką karą za zjazd z trasy). */
+    private double progress(double px, double pz) {
+        int best = 0;
+        double bd = Double.MAX_VALUE;
+        for (int i = 0; i < rx.length; i++) {
+            double dx = rx[i] - px, dz = rz[i] - pz, d = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = i; }
+        }
+        double s = rs[best];
+        if (best == rx.length - 1 && best > 0) {          // za końcem trasy: licz dalej po prostej
+            double dx = rx[best] - rx[best - 1], dz = rz[best] - rz[best - 1];
+            double l = Math.max(0.001, Math.hypot(dx, dz));
+            s += Math.max(0, ((px - rx[best]) * dx + (pz - rz[best]) * dz) / l);
+        }
+        return s - 0.15 * Math.sqrt(bd);
     }
 
     /** Wysokość lodu pod łódką; odporna na podskoki po uderzeniu. */
@@ -243,26 +317,8 @@ public class LodPilot implements ClientModInitializer {
         return y0;
     }
 
-    /** Czy cała szerokość łódki przejdzie po prostej od pos do punktu n. */
-    private boolean clear(Minecraft mc, Long2ByteOpenHashMap cache, Vec3 pos, Node n, int y) {
-        double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
-        double len = Math.hypot(dx, dz);
-        if (len < 1) return true;
-        double px = -dz / len * 0.95, pz = dx / len * 0.95;
-        for (double d = 1; d <= len; d += 0.8) {
-            double x = pos.x + dx * d / len, z = pos.z + dz * d / len;
-            for (int side = -1; side <= 1; side++)
-                if (!free(mc, cache, Mth.floor(x + px * side), Mth.floor(z + pz * side), y)) return false;
-        }
-        return true;
-    }
-
-    private static double dist(Node n, Vec3 p) {
-        return Math.hypot(n.x + 0.5 - p.x, n.z + 0.5 - p.z);
-    }
-
     private void draw(WorldRenderContext ctx) {
-        if (!active || !showLine || path.size() < 2 || ctx.consumers() == null) return;
+        if (!active || paused || !showLine || path.size() < 2 || ctx.consumers() == null) return;
         PoseStack stack = ctx.matrixStack();
         Vec3 cam = ctx.camera().getPosition();
         VertexConsumer lines = ctx.consumers().getBuffer(RenderType.lines());
@@ -272,7 +328,7 @@ public class LodPilot implements ClientModInitializer {
         for (int i = 1; i < path.size(); i++) {
             Node a = path.get(i - 1), b = path.get(i);
             float nx = b.x - a.x, nz = b.z - a.z;
-            float len = (float) Math.hypot(nx, nz);
+            float len = Math.max(0.001f, (float) Math.hypot(nx, nz));
             for (Node n : new Node[] { a, b })
                 lines.addVertex(pose, n.x + 0.5f, (float) lineY, n.z + 0.5f)
                         .setColor(0xFFFF3030)
@@ -295,7 +351,6 @@ public class LodPilot implements ClientModInitializer {
         Node result;
         double resultScore = -Double.MAX_VALUE;
         int expanded;
-        boolean found;
 
         Search(Vec3 pos, float yaw, int iceY) {
             this.pos = pos;
