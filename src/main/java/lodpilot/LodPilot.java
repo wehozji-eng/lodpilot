@@ -20,8 +20,8 @@ import net.minecraft.world.entity.vehicle.AbstractBoat;
 import net.minecraft.world.phys.Vec3;
 
 public class LodPilot implements ClientModInitializer {
-    private static final int RANGE = 80;
-    private static final int MAX_NODES = 1800;      // limit pracy na jedno liczenie trasy
+    private static final int RANGE = 128;
+    private static final int MAX_NODES = 3200;      // limit pracy na jedno liczenie trasy
     private static final int HORIZON = 45;          // ile ticków do przodu przewidujemy (ok. 2,2 s)
     private static final int[] SWITCH_AT = { 5, 12, 24 };
     private static final int AUTO_DELAY = 62;       // 3,1 s od wsiadnięcia
@@ -46,6 +46,8 @@ public class LodPilot implements ClientModInitializer {
     private boolean auto = true;        // sam startuje po wsiadaniu: #auto
     private int boardTicks;             // ile ticków siedzisz w łódce
     private Search search;              // trasa liczona po kawałku w kolejnych tickach
+    private final Map<Integer, double[]> others = new HashMap<>();   // id -> {x, z, vx, vz}
+    private double[][] obstacles = new double[0][];                  // {x, z, vx, vz, promień}
     private int lastS;                  // poprzedni skręt (-1, 0, 1), żeby nie szarpać
     private boolean lastUp = true;
 
@@ -128,6 +130,10 @@ public class LodPilot implements ClientModInitializer {
                 && mc.player.getVehicle() instanceof AbstractBoat;
         if (!inBoat) { boardTicks = 0; return; }
         boardTicks++;
+        // w 3. sekundzie jeden tick klawisza W, żeby łódka złapała ruch prosto
+        boolean willStart = (auto && !active) || (active && paused);
+        if (willStart && boardTicks == AUTO_DELAY - 2) mc.options.keyUp.setDown(true);
+        if (willStart && boardTicks == AUTO_DELAY - 1) mc.options.keyUp.setDown(false);
         if (auto && boardTicks == AUTO_DELAY && !active) {
             goal = null;
             start("Auto-start: jadę przed siebie.");
@@ -160,7 +166,8 @@ public class LodPilot implements ClientModInitializer {
         if (goalDist < 4) { stop(mc, "Dojechałem."); return; }
 
         int iceY = findIceY(mc, pos);
-        if (ticks == 0) course = mc.player.getYRot();   // jedź tam, gdzie patrzysz
+        if (ticks == 0)    // kierunek z ruchu łódki (po tapnięciu W), a gdy stoi: tam, gdzie patrzysz
+            course = v > 0.02 ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z)) : mc.player.getYRot();
         if (iceY != cacheY || ++cacheAge > 200) {
             terrain.clear();
             penaltyCache.clear();
@@ -210,6 +217,8 @@ public class LodPilot implements ClientModInitializer {
         double aimYaw = Math.toDegrees(Math.atan2(-(rx[ahead] - pos.x), rz[ahead] - pos.z));
         course += Mth.clamp(Mth.wrapDegrees((float) aimYaw - course), -6f, 6f);
 
+        updateObstacles(mc, boat);
+
         // --- sterowanie: przewiduj tor łódki (z poślizgiem) i wybierz najlepszy ---
         double friction = mc.level.getBlockState(BlockPos.containing(pos.x, iceY + 0.5, pos.z))
                 .getBlock().getFriction();
@@ -233,6 +242,33 @@ public class LodPilot implements ClientModInitializer {
         lineY = iceY + 1.2;
     }
 
+    /** Inne łódki i gracze w pobliżu, z prędkością wyliczoną z ruchu między tickami. */
+    private void updateObstacles(Minecraft mc, AbstractBoat boat) {
+        List<double[]> list = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        var box = boat.getBoundingBox().inflate(90);
+        for (AbstractBoat b : mc.level.getEntitiesOfClass(AbstractBoat.class, box, e -> e != boat))
+            addObstacle(list, seen, b.getId(), b.getX(), b.getZ(), 0.8);
+        for (var p : mc.level.getEntitiesOfClass(net.minecraft.world.entity.player.Player.class, box,
+                e -> e != mc.player && e.getVehicle() == null))
+            addObstacle(list, seen, p.getId(), p.getX(), p.getZ(), 0.4);
+        others.keySet().retainAll(seen);
+        obstacles = list.toArray(new double[0][]);
+    }
+
+    private void addObstacle(List<double[]> out, Set<Integer> seen, int id, double x, double z, double r) {
+        seen.add(id);
+        double[] o = others.get(id);
+        double vx = 0, vz = 0;
+        if (o != null) {
+            vx = 0.6 * o[2] + 0.4 * (x - o[0]);
+            vz = 0.6 * o[3] + 0.4 * (z - o[1]);
+            if (Math.hypot(vx, vz) > 4.5) { vx = 0; vz = 0; }       // teleport
+        }
+        others.put(id, new double[] { x, z, vx, vz });
+        out.add(new double[] { x, z, vx, vz, r });
+    }
+
     /**
      * Symulacja łódki jak w grze: tarcie lodu, obrót z bezwładnością, ciąg do przodu.
      * Zwraca ocenę: im dalej po trasie i im bezpieczniej, tym lepiej; uderzenie = wielka kara.
@@ -253,18 +289,25 @@ public class LodPilot implements ClientModInitializer {
             vz += Math.cos(rad) * f;
             x += vx;
             z += vz;
+            if (s != 0) soft += 0.06;                       // niepotrzebne skręcanie spowalnia
             int hit = hull(mc, x, z, yaw, iceY);
+            for (double[] o : obstacles) {                  // inne łódki i gracze
+                double d = Math.hypot(x - (o[0] + o[2] * (t + 1)), z - (o[1] + o[3] * (t + 1)));
+                double hard = 0.8 + o[4];
+                if (d < hard) hit = 2;
+                else if (d < hard + 0.9) { soft += 3.0; if (hit == 0) hit = 1; }
+            }
             if (hit == 2) return progress(x, z) - 400 + 2 * t - soft;
             if (hit == 1) soft += 2.0;
         }
-        return progress(x, z) - soft;
+        return progress(x, z) - soft - 0.3 * Math.abs(yawRate);
     }
 
     /** 0 = czysto, 1 = blisko przeszkody, 2 = uderzenie. */
     private int hull(Minecraft mc, double x, double z, double yaw, int y) {
         double rad = Math.toRadians(yaw), sn = Math.sin(rad), cs = Math.cos(rad);
         if (!probe(mc, x, z, sn, cs, safety, y)) return 2;
-        return probe(mc, x, z, sn, cs, safety + 0.35, y) ? 0 : 1;
+        return probe(mc, x, z, sn, cs, safety + 0.3, y) ? 0 : 1;
     }
 
     private boolean probe(Minecraft mc, double x, double z, double sn, double cs, double h, int y) {
