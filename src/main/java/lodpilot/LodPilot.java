@@ -21,17 +21,23 @@ import net.minecraft.world.phys.Vec3;
 
 public class LodPilot implements ClientModInitializer {
     private static final int RANGE = 80;
-    private static final int MAX_NODES = 2500;   // limit pracy na jedno liczenie trasy
+    private static final int MAX_NODES = 1800;   // limit pracy na jedno liczenie trasy
 
     private boolean active;
     private int[] goal;                 // null = jedź przed siebie
-    private double maxSpeed = 73;       // bloki/s, maksimum łódki na niebieskim lodzie
+    private double maxSpeed = 80;       // bloki/s, maksimum łódki na niebieskim lodzie
     private List<Node> path = List.of();
     private int ticks;
     private float lastYaw;
     private double lineY;
+    private double cornerSpeed = 30;   // bloki/s na zakręcie, zmiana: #zakret n
     private float course;           // zapamiętany kierunek jazdy
     private int stuck, reverse;     // wykrywanie zaklinowania i cofanie
+    // pamięć podręczna terenu: nie pytamy świata o te same bloki w kółko (to ścinało grę)
+    private final Long2ByteOpenHashMap terrain = new Long2ByteOpenHashMap();
+    private final Long2ByteOpenHashMap penaltyCache = new Long2ByteOpenHashMap();
+    private int cacheY = Integer.MIN_VALUE, cacheAge;
+    private boolean showLine;           // czerwona linia trasy: #linia
 
     private record Node(int x, int z, double cost, double priority, Node parent) {}
 
@@ -56,8 +62,10 @@ public class LodPilot implements ClientModInitializer {
                     start("Cel: " + goal[0] + ", " + goal[1]);
                 }
                 case "speed" -> { maxSpeed = Double.parseDouble(a[1]); say("Limit: " + maxSpeed); }
+                case "zakret" -> { cornerSpeed = Double.parseDouble(a[1]); say("Na zakrętach: " + cornerSpeed); }
+                case "linia" -> { showLine = !showLine; say("Linia trasy: " + (showLine ? "włączona" : "wyłączona")); }
                 case "stop" -> stop(mc, "Stop.");
-                default -> say("#lod, #goto x z, #speed n, #stop");
+                default -> say("#lod, #goto x z, #speed n, #zakret n, #linia, #stop");
             }
         } catch (RuntimeException e) {
             say("Zła komenda. #lod, #goto x z, #speed n, #stop");
@@ -111,6 +119,12 @@ public class LodPilot implements ClientModInitializer {
         int iceY = Mth.floor(pos.y - 0.5);
         float heading = v > 0.2 ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z)) : yaw;
         if (ticks == 0) course = yaw;
+        if (iceY != cacheY || ++cacheAge > 200) {
+            terrain.clear();
+            penaltyCache.clear();
+            cacheY = iceY;
+            cacheAge = 0;
+        }
 
         // po uderzeniu: cofnij kawałek, obracając się, i spróbuj jeszcze raz
         if (reverse > 0) {
@@ -123,7 +137,9 @@ public class LodPilot implements ClientModInitializer {
         stuck = v < 0.04 ? stuck + 1 : 0;
         if (stuck > 30) { stuck = 0; reverse = 25; }
 
-        if (ticks++ % 10 == 0 || path.size() < 3) path = findPath(mc, pos, course, iceY);
+        boolean refresh = ticks % 10 == 0 || (path.size() < 3 && ticks % 4 == 0);
+        ticks++;
+        if (refresh) path = findPath(mc, pos, course, iceY);
 
         if (path.size() < 3) {          // brak drogi: hamuj
             keys(mc, false, true, false, false);
@@ -135,21 +151,24 @@ public class LodPilot implements ClientModInitializer {
             if (dist(path.get(i), pos) < dist(path.get(near), pos)) near = i;
 
         // najdalszy punkt trasy, do którego da się dojechać po prostej
-        Long2ByteOpenHashMap cache = new Long2ByteOpenHashMap();
+        Long2ByteOpenHashMap cache = terrain;
         int far = Math.min(near + 2, path.size() - 1);
-        while (far + 1 < path.size() && clear(mc, cache, pos, path.get(far + 1), iceY)) far++;
+        while (far + 3 < path.size() && clear(mc, cache, pos, path.get(far + 3), iceY)) far += 3;   // grubo
+        while (far + 1 < path.size() && clear(mc, cache, pos, path.get(far + 1), iceY)) far++;      // dokładnie
         double clearDist = Math.min(dist(path.get(far), pos), goalDist);
 
         // im mniej wolnej drogi, tym wolniej (lód wytraca prędkość bardzo powoli)
         double friction = mc.level.getBlockState(BlockPos.containing(pos.x, iceY + 0.5, pos.z))
                 .getBlock().getFriction();
         double drag = friction > 0.9 ? 1 - friction : 0.02;
-        double limit = Math.min(maxSpeed / 20, 0.35 + drag * Math.max(0, clearDist - 6));
+        double limit = Math.min(maxSpeed / 20, cornerSpeed / 20 + drag * 2.0 * Math.max(0, clearDist - 2));
 
         // celuj bliżej przy małej prędkości, dalej przy dużej
         double lookahead = 4 + v * 10;
         int i = near;
         while (i < far && dist(path.get(i), pos) < lookahead) i++;
+        // linia wyścigowa: celuj w najdalszy widoczny punkt, czyli wchodź w zakręt wcześnie
+        if (v > 0.3) i = far;
         Node aim = path.get(i);
 
         // ster według różnicy między chcianą a obecną prędkością (kontra na poślizg)
@@ -157,18 +176,18 @@ public class LodPilot implements ClientModInitializer {
         double len = Math.max(0.001, Math.hypot(ax, az));
         double ex = ax / len * limit - vel.x * 0.85, ez = az / len * limit - vel.z * 0.85;
         double aimYaw = Math.toDegrees(Math.atan2(-ax, az));
-        // dziób najwyżej 50° od kierunku trasy, żeby łódka nie wpadała w obroty
+        // dziób najwyżej 65° od kierunku trasy, żeby łódka nie wpadała w obroty
         double correction = Mth.wrapDegrees(Math.toDegrees(Math.atan2(-ex, ez)) - aimYaw);
-        double wanted = aimYaw + Mth.clamp(correction, -50, 50);
+        double wanted = aimYaw + Mth.clamp(correction, -65, 65);
         double error = Mth.wrapDegrees(wanted - yaw);
         course += Mth.clamp(Mth.wrapDegrees((float) aimYaw - course), -6f, 6f);
         // łódka po puszczeniu klawisza dalej się obraca, więc kontruj zawczasu
         double steer = error - turnRate - turnRate * Math.abs(turnRate) / 2;
 
-        boolean up = Math.abs(error) < 40 && Math.hypot(ex, ez) > 0.03;
-        boolean down = !up && v > limit * 1.05 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
+        boolean up = Math.abs(error) < 60 && Math.hypot(ex, ez) > 0.03;
+        boolean down = !up && v > limit * 1.2 && Math.abs(Mth.wrapDegrees(heading - yaw)) < 70;
         // ogranicz prędkość obrotu
-        keys(mc, up, down, steer < -4 && turnRate > -6, steer > 4 && turnRate < 6);
+        keys(mc, up, down, steer < -4 && turnRate > -8, steer > 4 && turnRate < 8);
         lineY = iceY + 1.2;
     }
 
@@ -178,7 +197,7 @@ public class LodPilot implements ClientModInitializer {
         double len = Math.hypot(dx, dz);
         if (len < 1) return true;
         double px = -dz / len * 0.75, pz = dx / len * 0.75;
-        for (double d = 1; d <= len; d += 0.5) {
+        for (double d = 1; d <= len; d += 0.8) {
             double x = pos.x + dx * d / len, z = pos.z + dz * d / len;
             for (int side = -1; side <= 1; side++)
                 if (!free(mc, cache, Mth.floor(x + px * side), Mth.floor(z + pz * side), y)) return false;
@@ -191,7 +210,7 @@ public class LodPilot implements ClientModInitializer {
     }
 
     private void draw(WorldRenderContext ctx) {
-        if (!active || path.size() < 2 || ctx.consumers() == null) return;
+        if (!active || !showLine || path.size() < 2 || ctx.consumers() == null) return;
         PoseStack stack = ctx.matrixStack();
         Vec3 cam = ctx.camera().getPosition();
         VertexConsumer lines = ctx.consumers().getBuffer(RenderType.lines());
@@ -217,8 +236,8 @@ public class LodPilot implements ClientModInitializer {
     private List<Node> findPath(Minecraft mc, Vec3 pos, float yaw, int iceY) {
         int sx = Mth.floor(pos.x), sz = Mth.floor(pos.z);
         double fx = -Math.sin(Math.toRadians(yaw)), fz = Math.cos(Math.toRadians(yaw));
-        Long2ByteOpenHashMap cache = new Long2ByteOpenHashMap();
-        Long2ByteOpenHashMap penalties = new Long2ByteOpenHashMap();
+        Long2ByteOpenHashMap cache = terrain;
+        Long2ByteOpenHashMap penalties = penaltyCache;
         Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
         best.defaultReturnValue(Double.MAX_VALUE);
         int expanded = 0;
