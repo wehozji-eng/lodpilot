@@ -1,772 +1,696 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap
- *  it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap
- *  net.fabricmc.api.ClientModInitializer
- *  net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
- *  net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper
- *  net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents
- *  net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext
- *  net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents
- *  net.minecraft.class_10255
- *  net.minecraft.class_1297
- *  net.minecraft.class_1657
- *  net.minecraft.class_1921
- *  net.minecraft.class_1922
- *  net.minecraft.class_2338
- *  net.minecraft.class_238
- *  net.minecraft.class_243
- *  net.minecraft.class_2561
- *  net.minecraft.class_304
- *  net.minecraft.class_310
- *  net.minecraft.class_3481
- *  net.minecraft.class_3532
- *  net.minecraft.class_3675$class_307
- *  net.minecraft.class_4587
- *  net.minecraft.class_4587$class_4665
- *  net.minecraft.class_4588
- *  net.minecraft.class_746
- */
 package lodpilot;
 
+import java.util.*;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Map;
-import java.util.PriorityQueue;
-import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
-import net.minecraft.class_10255;
-import net.minecraft.class_1297;
-import net.minecraft.class_1657;
-import net.minecraft.class_1921;
-import net.minecraft.class_1922;
-import net.minecraft.class_2338;
-import net.minecraft.class_238;
-import net.minecraft.class_243;
-import net.minecraft.class_2561;
-import net.minecraft.class_304;
-import net.minecraft.class_310;
-import net.minecraft.class_3481;
-import net.minecraft.class_3532;
-import net.minecraft.class_3675;
-import net.minecraft.class_4587;
-import net.minecraft.class_4588;
-import net.minecraft.class_746;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.vehicle.AbstractBoat;
+import net.minecraft.world.phys.Vec3;
+import org.lwjgl.glfw.GLFW;
 
-public class LodPilot
-implements ClientModInitializer {
-    private static final int RANGE = 128;
-    private static final int MAX_NODES = 3200;
-    private static final int HORIZON = 45;
-    private static final int[] SWITCH_AT = new int[]{4, 9, 15, 22, 30};
-    private static final double[] LX = new double[]{-1.0, -1.0, 1.0, 1.0, 0.0, 0.0, -1.0, 1.0};
-    private static final double[] LZ = new double[]{-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 0.0, 0.0};
+/**
+ * LodPilot – autopilot lodówek (ice boats).
+ * Y = start/stop. Jedzie max prędkością, gładkie zakręty, omija przeszkody,
+ * po kolizji cofa i jedzie dalej. HUD w lewym górnym rogu.
+ */
+public class LodPilot implements ClientModInitializer {
+
+    private static final int RANGE = 96;
+    private static final int MAX_NODES = 2800;
+    private static final int HORIZON = 40;
+    private static final int[] SWITCH_AT = { 4, 10, 18, 28 };
+    private static final double[] LX = { -1, -1, 1, 1, 0, 0, -1, 1 };
+    private static final double[] LZ = { -1, 1, -1, 1, -1, 1, 0, 0 };
+
+    private KeyMapping toggleKey;
     private boolean active;
-    private class_304 toggleKey;
-    private double curSafety = 0.78;
-    private double pYaw;
-    private int[] goal;
-    private double maxSpeed = 80.0;
-    private double safety = 0.78;
+    private int[] goal;                 // null = przed siebie
+    private double maxSpeed = 80;       // bloki/s
+    private double safety = 0.72;
     private List<Node> path = List.of();
     private int ticks;
     private float lastYaw;
     private double lineY;
     private float course;
-    private int stuck;
-    private int reverse;
+    private int stuck, reverse;
     private final Long2ByteOpenHashMap terrain = new Long2ByteOpenHashMap();
     private final Long2ByteOpenHashMap penaltyCache = new Long2ByteOpenHashMap();
-    private int cacheY = Integer.MIN_VALUE;
-    private int cacheAge;
+    private int cacheY = Integer.MIN_VALUE, cacheAge;
     private boolean showLine = true;
     private Search search;
-    private final Map<Integer, double[]> others = new HashMap<Integer, double[]>();
+    private final Map<Integer, double[]> others = new HashMap<>();
     private double[][] obstacles = new double[0][];
-    private int offBoat;
-    private int errors;
     private int lastS;
     private boolean lastUp = true;
-    private List<Node> routeFor = List.of();
-    private double[] rx = new double[0];
-    private double[] rz = new double[0];
-    private double[] rs = new double[0];
+    private int offBoat;
 
+    // trasa
+    private List<Node> routeFor = List.of();
+    private double[] rx = new double[0], rz = new double[0], rs = new double[0];
+
+    // HUD – aktualny stan klawiszy i telemetria
+    private boolean hudUp, hudDown, hudLeft, hudRight;
+    private float hudAngle;             // kąt wejścia (toAim)
+    private double hudSpeed;            // bloki/s
+    private String hudStatus = "OFF";
+
+    private record Node(int x, int z, double cost, double priority, Node parent, double len) {
+        Node(int x, int z, double cost, double priority, Node parent) {
+            this(x, z, cost, priority, parent, 0);
+        }
+    }
+
+    @Override
     public void onInitializeClient() {
+        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.lodpilot.toggle", GLFW.GLFW_KEY_Y, "key.categories.misc"));
+
         ClientSendMessageEvents.ALLOW_CHAT.register(msg -> {
-            if (!msg.startsWith("#")) {
-                return true;
-            }
-            this.command(msg.substring(1).trim().split("\\s+"));
+            if (!msg.startsWith("#")) return true;
+            command(msg.substring(1).trim().split("\\s+"));
             return false;
         });
-        this.toggleKey = KeyBindingHelper.registerKeyBinding((class_304)new class_304("LodPilot start/stop", class_3675.class_307.field_1668, 89, "LodPilot"));
         ClientTickEvents.START_CLIENT_TICK.register(this::tick);
         WorldRenderEvents.AFTER_TRANSLUCENT.register(this::draw);
+        HudRenderCallback.EVENT.register((ctx, tickCounter) -> drawHud(ctx));
     }
 
     private void command(String[] a) {
-        class_310 mc = class_310.method_1551();
+        Minecraft mc = Minecraft.getInstance();
         try {
             switch (a[0]) {
-                case "lod": {
-                    this.goal = null;
-                    this.start("Jad\u0119 przed siebie.");
-                    break;
+                case "lod" -> { goal = null; start("Jadę przed siebie."); }
+                case "goto" -> {
+                    goal = new int[]{ Integer.parseInt(a[1]), Integer.parseInt(a[2]) };
+                    start("Cel: " + goal[0] + ", " + goal[1]);
                 }
-                case "goto": {
-                    this.goal = new int[]{Integer.parseInt(a[1]), Integer.parseInt(a[2])};
-                    this.start("Cel: " + this.goal[0] + ", " + this.goal[1]);
-                    break;
-                }
-                case "speed": {
-                    this.maxSpeed = Double.parseDouble(a[1]);
-                    this.say("Limit: " + this.maxSpeed);
-                    break;
-                }
-                case "zapas": {
-                    this.safety = Double.parseDouble(a[1]);
-                    this.say("Zapas \u0142\u00f3dki: " + this.safety + " (domy\u015blnie 0.78)");
-                    break;
-                }
-                case "linia": {
-                    this.showLine = !this.showLine;
-                    this.say("Linia trasy: " + (this.showLine ? "w\u0142\u0105czona" : "wy\u0142\u0105czona"));
-                    break;
-                }
-                case "stop": {
-                    this.stop(mc, "Stop.");
-                    break;
-                }
-                default: {
-                    this.say("#lod, #goto x z, #speed n, #zapas n, #linia, #stop");
-                    break;
-                }
+                case "speed" -> { maxSpeed = Double.parseDouble(a[1]); say("Limit: " + maxSpeed + " b/s"); }
+                case "zapas" -> { safety = Double.parseDouble(a[1]); say("Zapas: " + safety); }
+                case "linia" -> { showLine = !showLine; say("Linia: " + (showLine ? "ON" : "OFF")); }
+                case "stop" -> stop(mc, "Stop.");
+                default -> say("#lod  #goto x z  #speed n  #zapas n  #linia  #stop");
             }
-        }
-        catch (RuntimeException e) {
-            this.say("Z\u0142a komenda. #lod, #goto x z, #speed n, #zapas n, #linia, #stop");
+        } catch (RuntimeException e) {
+            say("Zła komenda.");
         }
     }
 
     private void start(String text) {
-        this.active = true;
-        this.resetRun();
-        this.say(text);
+        active = true;
+        resetRun();
+        hudStatus = "ON";
+        say(text);
     }
 
     private void resetRun() {
-        this.path = List.of();
-        this.ticks = 0;
-        this.stuck = 0;
-        this.reverse = 0;
-        this.search = null;
-        this.offBoat = 0;
-        this.lastS = 0;
-        this.lastUp = true;
+        path = List.of();
+        ticks = 0;
+        stuck = 0;
+        reverse = 0;
+        search = null;
+        offBoat = 0;
+        lastS = 0;
+        lastUp = true;
+        routeFor = List.of();
+        rx = new double[0];
+        rz = new double[0];
+        rs = new double[0];
     }
 
     private void say(String s) {
-        class_746 player = class_310.method_1551().field_1724;
-        if (player != null) {
-            player.method_7353((class_2561)class_2561.method_43470((String)("[LodPilot] " + s)), false);
+        var p = Minecraft.getInstance().player;
+        if (p != null) p.displayClientMessage(Component.literal("§b[LodPilot] §f" + s), false);
+    }
+
+    private void keys(Minecraft mc, boolean up, boolean down, boolean left, boolean right) {
+        mc.options.keyUp.setDown(up);
+        mc.options.keyDown.setDown(down);
+        mc.options.keyLeft.setDown(left);
+        mc.options.keyRight.setDown(right);
+        hudUp = up;
+        hudDown = down;
+        hudLeft = left;
+        hudRight = right;
+    }
+
+    private void stop(Minecraft mc, String why) {
+        active = false;
+        path = List.of();
+        keys(mc, false, false, false, false);
+        hudStatus = "OFF";
+        hudAngle = 0;
+        hudSpeed = 0;
+        say(why);
+    }
+
+    private void tick(Minecraft mc) {
+        // toggle Y
+        while (toggleKey.consumeClick()) {
+            if (active) {
+                stop(mc, "Wyłączony.");
+            } else if (mc.player != null && mc.player.getVehicle() instanceof AbstractBoat) {
+                goal = null;
+                start("Włączony – jadę przed siebie.");
+            } else {
+                say("Najpierw wsiądź do łódki.");
+            }
+        }
+
+        if (!active) return;
+        if (mc.player == null || mc.level == null) return;
+
+        if (!(mc.player.getVehicle() instanceof AbstractBoat boat)) {
+            keys(mc, false, false, false, false);
+            if (++offBoat > 80) stop(mc, "Wysiadłeś – wyłączony.");
+            return;
+        }
+        if (offBoat > 0) { offBoat = 0; resetRun(); }
+
+        try {
+            drive(mc, boat);
+        } catch (RuntimeException e) {
+            // nie wyłączaj – jedź dalej
         }
     }
 
-    private void keys(class_310 mc, boolean up, boolean down, boolean left, boolean right) {
-        mc.field_1690.field_1894.method_23481(up);
-        mc.field_1690.field_1881.method_23481(down);
-        mc.field_1690.field_1913.method_23481(left);
-        mc.field_1690.field_1849.method_23481(right);
-    }
+    private void drive(Minecraft mc, AbstractBoat boat) {
+        Vec3 pos = boat.position();
+        float yaw = boat.getYRot();
+        Vec3 vel = boat.getDeltaMovement();
+        double v = vel.horizontalDistance();
+        hudSpeed = v * 20.0; // bloki/s
 
-    private void stop(class_310 mc, String why) {
-        this.active = false;
-        this.path = List.of();
-        this.keys(mc, false, false, false, false);
-        this.say(why);
-    }
+        float turnRate = ticks == 0 ? 0 : Mth.wrapDegrees(yaw - lastYaw);
+        lastYaw = yaw;
 
-    private void tick(class_310 mc) {
-        block6: {
-            while (this.toggleKey.method_1436()) {
-                if (this.active) {
-                    this.stop(mc, "Wy\u0142\u0105czony.");
-                    continue;
-                }
-                if (mc.field_1724 != null && mc.field_1724.method_5854() instanceof class_10255) {
-                    this.goal = null;
-                    this.start("W\u0142\u0105czony. Jad\u0119 przed siebie.");
-                    continue;
-                }
-                this.say("Najpierw wsi\u0105d\u017a do \u0142\u00f3dki.");
-            }
-            if (!this.active) {
-                return;
-            }
-            try {
-                this.drive(mc);
-            }
-            catch (RuntimeException e) {
-                if (this.errors++ != 0) break block6;
-                this.say("B\u0142\u0105d (dzia\u0142am dalej): " + String.valueOf(e));
-            }
+        if (goal != null) {
+            double gd = Math.hypot(goal[0] + 0.5 - pos.x, goal[1] + 0.5 - pos.z);
+            if (gd < 3.5) { stop(mc, "Dojechałem."); return; }
         }
-    }
 
-    private void drive(class_310 mc) {
-        boolean limp;
-        double goalDist;
-        if (mc.field_1724 == null || mc.field_1687 == null) {
-            this.active = false;
-            return;
+        int iceY = findIceY(mc, pos);
+        if (ticks == 0) {
+            course = v > 0.03
+                    ? (float) Math.toDegrees(Math.atan2(-vel.x, vel.z))
+                    : mc.player.getYRot();
         }
-        class_1297 class_12972 = mc.field_1724.method_5854();
-        if (!(class_12972 instanceof class_10255)) {
-            this.keys(mc, false, false, false, false);
-            if (++this.offBoat > 60) {
-                this.stop(mc, "Nie siedzisz w \u0142\u00f3dce, wy\u0142\u0105czony.");
+        if (iceY != cacheY || ++cacheAge > 160) {
+            terrain.clear();
+            penaltyCache.clear();
+            cacheY = iceY;
+            cacheAge = 0;
+        }
+
+        // --- reverse po kolizji – nie wyłącza moda, próbuje dalej ---
+        if (reverse > 0) {
+            ticks++;
+            if (--reverse == 0) {
+                path = List.of();
+                search = null;
             }
+            boolean toLeft = Mth.wrapDegrees(course - yaw) < 0;
+            keys(mc, false, true, toLeft && turnRate > -5, !toLeft && turnRate < 5);
+            hudStatus = "REVERSE";
+            hudAngle = Mth.wrapDegrees(course - yaw);
             return;
         }
-        class_10255 boat = (class_10255)class_12972;
-        if (this.offBoat > 0) {
-            this.resetRun();
-        }
-        class_243 pos = boat.method_19538();
-        float yaw = boat.method_36454();
-        class_243 vel = boat.method_18798();
-        double v = vel.method_37267();
-        float turnRate = this.ticks == 0 ? 0.0f : class_3532.method_15393((float)(yaw - this.lastYaw));
-        this.lastYaw = yaw;
-        double d = goalDist = this.goal == null ? Double.MAX_VALUE : Math.hypot((double)this.goal[0] + 0.5 - pos.field_1352, (double)this.goal[1] + 0.5 - pos.field_1350);
-        if (goalDist < 4.0) {
-            this.stop(mc, "Dojecha\u0142em.");
+
+        boolean touched = !mc.level.getEntities(boat, boat.getBoundingBox().inflate(1.4),
+                e -> e != mc.player && (e instanceof AbstractBoat
+                        || e instanceof net.minecraft.world.entity.player.Player)).isEmpty();
+
+        stuck = (v < 0.04 && ticks > 40 && Math.abs(turnRate) < 0.8) ? stuck + 1 : 0;
+        if (stuck > (touched ? 35 : 14)) {
+            stuck = 0;
+            reverse = 24;
+            hudStatus = "STUCK→REV";
             return;
         }
-        int iceY = this.findIceY(mc, pos);
-        if (this.ticks == 0) {
-            float f = this.course = v > 0.02 ? (float)Math.toDegrees(Math.atan2(-vel.field_1352, vel.field_1350)) : mc.field_1724.method_36454();
-        }
-        if (iceY != this.cacheY || ++this.cacheAge > 200) {
-            this.terrain.clear();
-            this.penaltyCache.clear();
-            this.cacheY = iceY;
-            this.cacheAge = 0;
-        }
-        if (this.reverse > 0) {
-            ++this.ticks;
-            if (--this.reverse == 0) {
-                this.path = List.of();
-                this.search = null;
-            }
-            boolean toLeft = class_3532.method_15393((float)(this.course - yaw)) < 0.0f;
-            this.keys(mc, false, true, toLeft && turnRate > -4.0f, !toLeft && turnRate < 4.0f);
-            return;
-        }
-        boolean touched = !mc.field_1687.method_8333((class_1297)boat, boat.method_5829().method_1014(1.5), e -> e != mc.field_1724 && (e instanceof class_10255 || e instanceof class_1657)).isEmpty();
-        this.stuck = v < 0.05 && this.ticks > 60 && (double)Math.abs(turnRate) < 0.5 ? this.stuck + 1 : 0;
-        if (this.stuck > (touched ? 40 : 18)) {
-            this.stuck = 0;
-            this.reverse = 28; // a bit longer reverse to clear obstacles better
-        }
-        if (!this.free(mc, this.terrain, class_3532.method_15357((double)pos.field_1352), class_3532.method_15357((double)pos.field_1350), iceY)) {
-            ++this.ticks;
-            int bx = 0;
-            int bz = 0;
+
+        // poza lodem – szukaj najbliższego lodu
+        if (!free(mc, terrain, Mth.floor(pos.x), Mth.floor(pos.z), iceY)) {
+            ticks++;
+            int bx = 0, bz = 0;
             double bd = Double.MAX_VALUE;
-            for (int r = 1; r <= 8 && bd == Double.MAX_VALUE; ++r) {
-                for (int ox = -r; ox <= r; ++ox) {
-                    for (int oz = -r; oz <= r; ++oz) {
-                        double d2;
-                        int qz;
-                        int qx;
-                        if (Math.max(Math.abs(ox), Math.abs(oz)) != r || !this.free(mc, this.terrain, qx = class_3532.method_15357((double)pos.field_1352) + ox, qz = class_3532.method_15357((double)pos.field_1350) + oz, iceY) || !((d2 = Math.hypot((double)qx + 0.5 - pos.field_1352, (double)qz + 0.5 - pos.field_1350)) < bd)) continue;
-                        bd = d2;
-                        bx = qx;
-                        bz = qz;
-                    }
+            for (int r = 1; r <= 10 && bd == Double.MAX_VALUE; r++) {
+                for (int ox = -r; ox <= r; ox++) for (int oz = -r; oz <= r; oz++) {
+                    if (Math.max(Math.abs(ox), Math.abs(oz)) != r) continue;
+                    int qx = Mth.floor(pos.x) + ox, qz = Mth.floor(pos.z) + oz;
+                    if (!free(mc, terrain, qx, qz, iceY)) continue;
+                    double d = Math.hypot(qx + 0.5 - pos.x, qz + 0.5 - pos.z);
+                    if (d < bd) { bd = d; bx = qx; bz = qz; }
                 }
             }
-            if (bd != Double.MAX_VALUE) {
-                double toIce = class_3532.method_15393((float)((float)Math.toDegrees(Math.atan2(-((double)bx + 0.5 - pos.field_1352), (double)bz + 0.5 - pos.field_1350)) - yaw));
-                this.keys(mc, Math.abs(toIce) < 50.0 && v < 0.6, false, toIce < -4.0 && turnRate > -8.0f, toIce > 4.0 && turnRate < 8.0f);
+            if (bd < Double.MAX_VALUE) {
+                double toIce = Mth.wrapDegrees((float) Math.toDegrees(
+                        Math.atan2(-(bx + 0.5 - pos.x), bz + 0.5 - pos.z)) - yaw);
+                keys(mc, Math.abs(toIce) < 55 && v < 0.7, false,
+                        toIce < -3 && turnRate > -9, toIce > 3 && turnRate < 9);
+                hudStatus = "→ICE";
+                hudAngle = (float) toIce;
                 return;
             }
         }
-        // Replan only when needed – keeps path stable mid-turn
-        boolean needReplan = this.path.size() < 3 || this.ticks % 40 == 0;
-        if (this.search == null && needReplan) {
-            this.search = new Search(pos, this.course, iceY);
-        }
-        ++this.ticks;
-        if (this.search != null && this.search.step(mc, 600)) {
-            List<Node> candidate = this.search.build();
-            this.search = null;
-            // Accept new path only if it doesn't reverse relative to current course
-            if (candidate.size() >= 3) {
-                Node a = candidate.get(Math.min(2, candidate.size() - 1));
-                double ndx = a.x + 0.5 - pos.field_1352;
-                double ndz = a.z + 0.5 - pos.field_1350;
-                double forward = -Math.sin(Math.toRadians(this.course)) * ndx
-                        + Math.cos(Math.toRadians(this.course)) * ndz;
-                if (forward > -2.0 || this.path.size() < 3) {
-                    this.path = candidate;
-                }
+
+        // pathfinding – replan co ~1.5 s lub gdy brak trasy
+        boolean needReplan = path.size() < 3 || ticks % 30 == 0;
+        if (search == null && needReplan) search = new Search(pos, course, iceY);
+        ticks++;
+        if (search != null && search.step(mc, 700)) {
+            List<Node> cand = search.build();
+            search = null;
+            if (cand.size() >= 3) {
+                Node a = cand.get(Math.min(3, cand.size() - 1));
+                double ndx = a.x + 0.5 - pos.x, ndz = a.z + 0.5 - pos.z;
+                double fwd = -Math.sin(Math.toRadians(course)) * ndx
+                        + Math.cos(Math.toRadians(course)) * ndz;
+                if (fwd > -1.5 || path.size() < 3) path = cand;
             }
         }
-        if (this.path.size() < 3 && this.ticks < 30) {
-            this.keys(mc, false, false, false, false);
+
+        if (path.size() < 3 && ticks < 25) {
+            keys(mc, false, false, false, false);
+            hudStatus = "PLAN...";
             return;
         }
-        boolean limp = this.path.size() < 3;
-        if (limp) {
-            int x0 = class_3532.method_15357((double)pos.field_1352);
-            int z0 = class_3532.method_15357((double)pos.field_1350);
-            double cx = -Math.sin(Math.toRadians(this.course));
-            double cz = Math.cos(Math.toRadians(this.course));
-            this.path = List.of(new Node(x0, z0, 0.0, 0.0, null),
-                    new Node(class_3532.method_15357((double)(pos.field_1352 + cx * 8.0)), class_3532.method_15357((double)(pos.field_1350 + cz * 8.0)), 0.0, 0.0, null),
-                    new Node(class_3532.method_15357((double)(pos.field_1352 + cx * 16.0)), class_3532.method_15357((double)(pos.field_1350 + cz * 16.0)), 0.0, 0.0, null));
+
+        if (path.size() < 3) {
+            // fallback: prosto przed siebie
+            int x0 = Mth.floor(pos.x), z0 = Mth.floor(pos.z);
+            double cx = -Math.sin(Math.toRadians(course)), cz = Math.cos(Math.toRadians(course));
+            path = List.of(
+                    new Node(x0, z0, 0, 0, null),
+                    new Node(Mth.floor(pos.x + cx * 10), Mth.floor(pos.z + cz * 10), 0, 0, null),
+                    new Node(Mth.floor(pos.x + cx * 20), Mth.floor(pos.z + cz * 20), 0, 0, null));
         }
-        if (this.routeFor != this.path) {
-            this.buildRoute();
-            this.routeFor = this.path;
-        }
-        if (this.rx.length < 2) {
-            this.keys(mc, true, false, false, false);
-            return;
-        }
-        // Prefer higher progress when distances similar (avoids jumping to wrong branch)
+
+        if (routeFor != path) { buildRoute(); routeFor = path; }
+        if (rx.length < 2) { keys(mc, true, false, false, false); return; }
+
+        // nearest with progress preference
         int near = 0;
         double bestD = Double.MAX_VALUE;
-        for (int i = 0; i < this.rx.length; ++i) {
-            double dd = Math.hypot(this.rx[i] - pos.field_1352, this.rz[i] - pos.field_1350);
-            if (dd < bestD - 0.5 || (Math.abs(dd - bestD) < 0.8 && this.rs[i] > this.rs[near])) {
-                bestD = dd;
+        for (int i = 0; i < rx.length; i++) {
+            double d = Math.hypot(rx[i] - pos.x, rz[i] - pos.z);
+            if (d < bestD - 0.4 || (Math.abs(d - bestD) < 0.7 && rs[i] > rs[near])) {
+                bestD = d;
                 near = i;
             }
         }
-        // Adaptive lookahead – ice boats need more distance at high speed
-        double lookDist = Math.max(12.0, 16.0 + v * 32.0);
-        double aimX = this.rx[Math.min(near + 1, this.rx.length - 1)];
-        double aimZ = this.rz[Math.min(near + 1, this.rz.length - 1)];
-        double accumulated = 0.0;
-        for (int i = near; i < this.rx.length - 1; ++i) {
-            double seg = Math.hypot(this.rx[i + 1] - this.rx[i], this.rz[i + 1] - this.rz[i]);
-            if (accumulated + seg >= lookDist) {
-                double f = (lookDist - accumulated) / Math.max(0.001, seg);
-                aimX = this.rx[i] + f * (this.rx[i + 1] - this.rx[i]);
-                aimZ = this.rz[i] + f * (this.rz[i + 1] - this.rz[i]);
+
+        // adaptive pure-pursuit lookahead
+        double lookDist = Math.max(14.0, 18.0 + v * 36.0);
+        double aimX = rx[Math.min(near + 1, rx.length - 1)];
+        double aimZ = rz[Math.min(near + 1, rz.length - 1)];
+        double acc = 0;
+        for (int i = near; i < rx.length - 1; i++) {
+            double seg = Math.hypot(rx[i + 1] - rx[i], rz[i + 1] - rz[i]);
+            if (acc + seg >= lookDist) {
+                double f = (lookDist - acc) / Math.max(0.001, seg);
+                aimX = rx[i] + f * (rx[i + 1] - rx[i]);
+                aimZ = rz[i] + f * (rz[i + 1] - rz[i]);
                 break;
             }
-            accumulated += seg;
-            aimX = this.rx[i + 1];
-            aimZ = this.rz[i + 1];
+            acc += seg;
+            aimX = rx[i + 1];
+            aimZ = rz[i + 1];
         }
-        double aimYaw = Math.toDegrees(Math.atan2(-(aimX - pos.field_1352), aimZ - pos.field_1350));
-        float delta = class_3532.method_15393((float)((float)aimYaw - this.course));
-        // Limit turn rate more when angle is large – prevents sudden 180° flips
-        float maxTurn = Math.abs(delta) > 80.0f ? 2.0f : (Math.abs(delta) > 45.0f ? 3.5f : 5.5f);
-        this.course += class_3532.method_15363(delta, -maxTurn, maxTurn);
-        this.updateObstacles(mc, boat);
-        double toAim = class_3532.method_15393((float)((float)aimYaw - yaw));
-        // Large heading error: steer only (or slight reverse if almost stopped and ~180°)
-        if (Math.abs(toAim) > 60.0) {
-            boolean left = toAim < 0.0 && turnRate > -10.0f;
-            boolean right = toAim > 0.0 && turnRate < 10.0f;
-            boolean thrust = Math.abs(toAim) < 100.0 && v < 0.45;
-            boolean back = Math.abs(toAim) > 140.0 && v < 0.15;
-            this.keys(mc, thrust, back, left, right);
-            this.lineY = (double)iceY + 1.2;
+
+        double aimYaw = Math.toDegrees(Math.atan2(-(aimX - pos.x), aimZ - pos.z));
+        float delta = Mth.wrapDegrees((float) aimYaw - course);
+        // gładkie ograniczanie kursu – im większy kąt, tym wolniejsza zmiana
+        float maxTurn = Math.abs(delta) > 90 ? 1.8f
+                : Math.abs(delta) > 50 ? 3.0f
+                : Math.abs(delta) > 25 ? 4.5f : 6.0f;
+        course += Mth.clamp(delta, -maxTurn, maxTurn);
+
+        updateObstacles(mc, boat);
+
+        float toAim = Mth.wrapDegrees((float) aimYaw - yaw);
+        hudAngle = toAim;
+        hudStatus = "DRIVE";
+
+        // przy dużym błędzie kąta – nie gazuj pełno, tylko skręcaj
+        if (Math.abs(toAim) > 55) {
+            boolean left = toAim < 0 && turnRate > -11;
+            boolean right = toAim > 0 && turnRate < 11;
+            boolean thrust = Math.abs(toAim) < 95 && v < 0.5;
+            boolean back = Math.abs(toAim) > 135 && v < 0.18;
+            keys(mc, thrust, back, left, right);
+            lineY = iceY + 1.15;
             return;
         }
-        this.curSafety = this.safety;
-        if (!this.probe(mc, pos.field_1352, pos.field_1350, this.curSafety, iceY)) {
-            this.curSafety = 0.62;
-        }
-        if (!this.probe(mc, pos.field_1352, pos.field_1350, this.curSafety, iceY)) {
-            this.curSafety = 0.4;
-        }
-        double friction = mc.field_1687.method_8320(class_2338.method_49637((double)pos.field_1352, (double)((double)iceY + 0.5), (double)pos.field_1350)).method_26204().method_9499();
-        double maxV = this.maxSpeed / 20.0;
-        double bestScore = -1.7976931348623157E308;
+
+        // model predykcji – wybór sterowania bez utraty prędkości
+        double friction = mc.level.getBlockState(BlockPos.containing(pos.x, iceY + 0.5, pos.z))
+                .getBlock().getFriction();
+        double maxV = maxSpeed / 20.0;
+        double bestScore = -Double.MAX_VALUE;
         int bestS = 0;
         boolean bestUp = true;
-        for (int s1 = -1; s1 <= 1; ++s1) {
-            for (int s2 = -1; s2 <= 1; ++s2) {
-                int[] switches;
-                int[] nArray;
-                if (s1 == s2) {
-                    int[] nArray2 = new int[1];
-                    nArray = nArray2;
-                    nArray2[0] = 45;
-                } else {
-                    nArray = SWITCH_AT;
-                }
-                for (int t1 : switches = nArray) {
-                    for (int u = 0; u < 2; ++u) {
+
+        for (int s1 = -1; s1 <= 1; s1++) {
+            for (int s2 = -1; s2 <= 1; s2++) {
+                int[] sw = (s1 == s2) ? new int[]{ HORIZON } : SWITCH_AT;
+                for (int t1 : sw) {
+                    for (int u = 0; u < 2; u++) {
                         boolean up = u == 0;
-                        double score = this.simulate(mc, pos.field_1352, pos.field_1350, vel.field_1352, vel.field_1350, yaw, turnRate, friction, iceY, s1, t1, s2, up, maxV);
-                        if (s1 == this.lastS && up == this.lastUp) {
-                            score += 1.5;
+                        double score = simulate(mc, pos.x, pos.z, vel.x, vel.z,
+                                yaw, turnRate, friction, iceY, s1, t1, s2, up, maxV);
+                        // preferuj gaz – nie tracić prędkości
+                        if (up) score += 2.2;
+                        if (s1 == lastS && up == lastUp) score += 1.8;
+                        // lekka preferencja kontynuacji kierunku skrętu
+                        if (s1 != 0 && Math.signum(s1) == Math.signum(toAim)) score += 0.8;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestS = s1;
+                            bestUp = up;
                         }
-                        if (!(score > bestScore)) continue;
-                        bestScore = score;
-                        bestS = s1;
-                        bestUp = up;
                     }
                 }
             }
         }
-        this.lastS = bestS;
-        this.lastUp = bestUp;
-        this.keys(mc, bestUp, false, bestS < 0, bestS > 0);
-        this.lineY = (double)iceY + 1.2;
+        lastS = bestS;
+        lastUp = bestUp;
+        keys(mc, bestUp, false, bestS < 0, bestS > 0);
+        lineY = iceY + 1.15;
     }
 
-    private void updateObstacles(class_310 mc, class_10255 boat) {
-        ArrayList<double[]> list = new ArrayList<double[]>();
-        HashSet<Integer> seen = new HashSet<Integer>();
-        class_238 box = boat.method_5829().method_1014(160.0);
-        for (class_10255 b : mc.field_1687.method_8390(class_10255.class, box, e -> e != boat)) {
-            this.addObstacle(list, seen, b.method_5628(), b.method_23317(), b.method_23321(), 0.6875, boat);
-        }
-        for (class_1657 p : mc.field_1687.method_8390(class_1657.class, box, e -> e != mc.field_1724 && e.method_5854() == null)) {
-            this.addObstacle(list, seen, p.method_5628(), p.method_23317(), p.method_23321(), 0.3, boat);
-        }
-        this.others.keySet().retainAll(seen);
-        this.obstacles = (double[][])list.toArray((T[])new double[0][]);
+    private void updateObstacles(Minecraft mc, AbstractBoat boat) {
+        List<double[]> list = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        var box = boat.getBoundingBox().inflate(70);
+        for (AbstractBoat b : mc.level.getEntitiesOfClass(AbstractBoat.class, box, e -> e != boat))
+            addObstacle(list, seen, b.getId(), b.getX(), b.getZ(), 0.75);
+        for (var p : mc.level.getEntitiesOfClass(net.minecraft.world.entity.player.Player.class, box,
+                e -> e != mc.player && e.getVehicle() == null))
+            addObstacle(list, seen, p.getId(), p.getX(), p.getZ(), 0.35);
+        others.keySet().retainAll(seen);
+        obstacles = list.toArray(new double[0][]);
     }
 
-    private void addObstacle(List<double[]> out, Set<Integer> seen, int id, double x, double z, double half, class_10255 me) {
+    private void addObstacle(List<double[]> out, Set<Integer> seen, int id, double x, double z, double r) {
         seen.add(id);
-        double[] o = this.others.get(id);
-        double vx = 0.0;
-        double vz = 0.0;
-        if (o != null && Math.hypot(vx = 0.6 * o[2] + 0.4 * (x - o[0]), vz = 0.6 * o[3] + 0.4 * (z - o[1])) > 4.5) {
-            vx = 0.0;
-            vz = 0.0;
+        double[] o = others.get(id);
+        double vx = 0, vz = 0;
+        if (o != null) {
+            vx = 0.55 * o[2] + 0.45 * (x - o[0]);
+            vz = 0.55 * o[3] + 0.45 * (z - o[1]);
+            if (Math.hypot(vx, vz) > 5) { vx = 0; vz = 0; }
         }
-        this.others.put(id, new double[]{x, z, vx, vz});
-        double nominal = 0.6875 + half + 0.1;
-        double cheb = Math.max(Math.abs(x - me.method_23317()), Math.abs(z - me.method_23321()));
-        double hard = class_3532.method_15350((double)(cheb - 0.05), (double)0.2, (double)nominal);
-        out.add(new double[]{x, z, vx, vz, nominal, hard});
+        others.put(id, new double[]{ x, z, vx, vz });
+        out.add(new double[]{ x, z, vx, vz, r });
     }
 
-    private double simulate(class_310 mc, double x, double z, double vx, double vz, double yaw, double yawRate, double fr, int iceY, int s1, int t1, int s2, boolean up, double maxV) {
-        double soft = 0.0;
-        for (int t = 0; t < 45; ++t) {
-            int hit;
-            boolean thrust;
+    private double simulate(Minecraft mc, double x, double z, double vx, double vz,
+                            double yaw, double yawRate, double fr, int iceY,
+                            int s1, int t1, int s2, boolean up, double maxV) {
+        double soft = 0;
+        for (int t = 0; t < HORIZON; t++) {
             int s = t < t1 ? s1 : s2;
-            yawRate = yawRate * fr + (double)s;
-            boolean bl = thrust = up && Math.hypot(vx *= fr, vz *= fr) < maxV;
-            double f = thrust ? 0.04 : (s != 0 ? 0.005 : 0.0);
-            double rad = Math.toRadians(yaw += yawRate);
-            double sn = Math.sin(rad);
-            double cs = Math.cos(rad);
-            double x0 = x;
-            double z0 = z;
-            x += (vx += -sn * f);
-            z += (vz += cs * f);
-            if (s != 0) {
-                soft += 0.06;
+            vx *= fr; vz *= fr;
+            yawRate = yawRate * fr + s;
+            yaw += yawRate;
+            boolean thrust = up && Math.hypot(vx, vz) < maxV;
+            double f = thrust ? 0.04 : (s != 0 ? 0.005 : 0);
+            double rad = Math.toRadians(yaw);
+            vx += -Math.sin(rad) * f;
+            vz += Math.cos(rad) * f;
+            x += vx; z += vz;
+            if (s != 0) soft += 0.05;
+
+            int hit = hull(mc, x, z, yaw, iceY);
+            for (double[] o : obstacles) {
+                double d = Math.hypot(x - (o[0] + o[2] * (t + 1)), z - (o[1] + o[3] * (t + 1)));
+                double hard = 0.75 + o[4];
+                if (d < hard) hit = 2;
+                else if (d < hard + 1.1) { soft += 4.5; if (hit == 0) hit = 1; }
             }
-            if ((hit = this.hull(mc, x, z, iceY)) != 2) {
-                int steps = (int)Math.min(6.0, Math.ceil(Math.hypot(vx, vz)));
-                for (int k = 1; k < steps && hit != 2; ++k) {
-                    double fk = (double)k / (double)steps;
-                    if (this.probe(mc, x0 + vx * fk, z0 + vz * fk, this.curSafety, iceY)) continue;
-                    hit = 2;
-                }
-            }
-            for (double[] o : this.obstacles) {
-                double ax = x0 - (o[0] + o[2] * (double)t);
-                double az = z0 - (o[1] + o[3] * (double)t);
-                double bx = x - (o[0] + o[2] * (double)(t + 1));
-                double bz = z - (o[1] + o[3] * (double)(t + 1));
-                if (LodPilot.segInBox(ax, az, bx, bz, o[5])) {
-                    hit = 2;
-                    continue;
-                }
-                if (!LodPilot.segInBox(ax, az, bx, bz, o[4] + 1.6)) continue;
-                soft += 6.0;
-                if (hit != 0) continue;
-                hit = 1;
-            }
-            if (hit == 2) {
-                return this.rate(x, z, yaw) - 450.0 + (double)(2 * t) - soft;
-            }
-            if (hit != 1) continue;
-            soft += 3.0;
+            if (hit == 2) return progress(x, z) - 420 + 2.2 * t - soft;
+            if (hit == 1) soft += 2.5;
         }
-        return this.rate(x, z, yaw) - soft - 0.4 * Math.abs(yawRate);
+        // bonus za utrzymanie prędkości
+        double speedBonus = Math.hypot(vx, vz) * 8;
+        return progress(x, z) + speedBonus - soft - 0.35 * Math.abs(yawRate);
     }
 
-    private static boolean segInBox(double ax, double az, double bx, double bz, double h) {
-        double t0 = 0.0;
-        double t1 = 1.0;
-        double dx = bx - ax;
-        double dz = bz - az;
-        for (int axis = 0; axis < 2; ++axis) {
-            double d;
-            double a = axis == 0 ? ax : az;
-            double d2 = d = axis == 0 ? dx : dz;
-            if (Math.abs(d) < 1.0E-9) {
-                if (!(Math.abs(a) >= h)) continue;
-                return false;
-            }
-            double u1 = (-h - a) / d;
-            double u2 = (h - a) / d;
-            if (u1 > u2) {
-                double tmp = u1;
-                u1 = u2;
-                u2 = tmp;
-            }
-            if (!((t0 = Math.max(t0, u1)) > (t1 = Math.min(t1, u2)))) continue;
-            return false;
-        }
-        return true;
+    private int hull(Minecraft mc, double x, double z, double yaw, int y) {
+        double rad = Math.toRadians(yaw), sn = Math.sin(rad), cs = Math.cos(rad);
+        if (!probe(mc, x, z, sn, cs, safety, y)) return 2;
+        return probe(mc, x, z, sn, cs, safety + 0.28, y) ? 0 : 1;
     }
 
-    private int hull(class_310 mc, double x, double z, int y) {
-        if (!this.probe(mc, x, z, this.curSafety, y)) {
-            return 2;
-        }
-        return this.probe(mc, x, z, this.curSafety + 0.3, y) ? 0 : 1;
-    }
-
-    private boolean probe(class_310 mc, double x, double z, double h, int y) {
-        for (int i = 0; i < 8; ++i) {
-            if (this.free(mc, this.terrain, class_3532.method_15357((double)(x + LX[i] * h)), class_3532.method_15357((double)(z + LZ[i] * h)), y)) continue;
-            return false;
+    private boolean probe(Minecraft mc, double x, double z, double sn, double cs, double h, int y) {
+        for (int i = 0; i < 8; i++) {
+            double lx = LX[i] * h, lz = LZ[i] * h;
+            double px = x + lx * cs - lz * sn;
+            double pz = z + lx * sn + lz * cs;
+            if (!free(mc, terrain, Mth.floor(px), Mth.floor(pz), y)) return false;
         }
         return true;
     }
 
     private void buildRoute() {
-        int n = this.path.size();
-        this.rx = new double[n];
-        this.rz = new double[n];
-        this.rs = new double[n];
-        double s = 0.0;
-        for (int i = 0; i < n; ++i) {
-            this.rx[i] = (double)this.path.get((int)i).x + 0.5;
-            this.rz[i] = (double)this.path.get((int)i).z + 0.5;
-            if (i > 0) {
-                s += Math.hypot(this.rx[i] - this.rx[i - 1], this.rz[i] - this.rz[i - 1]);
-            }
-            this.rs[i] = s;
+        int n = path.size();
+        rx = new double[n];
+        rz = new double[n];
+        rs = new double[n];
+        double s = 0;
+        for (int i = 0; i < n; i++) {
+            rx[i] = path.get(i).x + 0.5;
+            rz[i] = path.get(i).z + 0.5;
+            if (i > 0) s += Math.hypot(rx[i] - rx[i - 1], rz[i] - rz[i - 1]);
+            rs[i] = s;
         }
-    }
-
-    private double rate(double x, double z, double yaw) {
-        double p = this.progress(x, z);
-        double off = Math.abs(class_3532.method_15393((float)((float)(yaw - this.pYaw))));
-        // stronger penalty for being pointed the wrong way – discourages U-turns
-        return p - 0.35 * Math.max(0.0, off - 25.0) - 0.6 * Math.max(0.0, off - 80.0);
     }
 
     private double progress(double px, double pz) {
+        if (rx.length == 0) return 0;
         int best = 0;
         double bd = Double.MAX_VALUE;
-        for (int i = 0; i < this.rx.length; ++i) {
-            double dx = this.rx[i] - px;
-            double dz = this.rz[i] - pz;
-            double d = dx * dx + dz * dz;
-            if (!(d < bd)) continue;
-            bd = d;
-            best = i;
+        for (int i = 0; i < rx.length; i++) {
+            double d = (rx[i] - px) * (rx[i] - px) + (rz[i] - pz) * (rz[i] - pz);
+            if (d < bd) { bd = d; best = i; }
         }
-        int i0 = Math.max(0, best - 2);
-        int i1 = Math.min(this.rx.length - 1, best + 3);
-        this.pYaw = Math.toDegrees(Math.atan2(-(this.rx[i1] - this.rx[i0]), this.rz[i1] - this.rz[i0]));
-        double s = this.rs[best];
-        if (best == this.rx.length - 1 && best > 0) {
-            double dx = this.rx[best] - this.rx[best - 1];
-            double dz = this.rz[best] - this.rz[best - 1];
+        double s = rs[best];
+        if (best == rx.length - 1 && best > 0) {
+            double dx = rx[best] - rx[best - 1], dz = rz[best] - rz[best - 1];
             double l = Math.max(0.001, Math.hypot(dx, dz));
-            s += Math.max(0.0, ((px - this.rx[best]) * dx + (pz - this.rz[best]) * dz) / l);
+            s += Math.max(0, ((px - rx[best]) * dx + (pz - rz[best]) * dz) / l);
         }
-        return s - 0.15 * Math.sqrt(bd);
+        return s - 0.12 * Math.sqrt(bd);
     }
 
-    private int findIceY(class_310 mc, class_243 pos) {
-        int y0 = class_3532.method_15357((double)(pos.field_1351 - 0.5));
-        for (int dy = 0; dy <= 2; ++dy) {
-            if (!mc.field_1687.method_8320(class_2338.method_49637((double)pos.field_1352, (double)((double)(y0 - dy) + 0.5), (double)pos.field_1350)).method_26164(class_3481.field_15467)) continue;
-            return y0 - dy;
-        }
+    private int findIceY(Minecraft mc, Vec3 pos) {
+        int y0 = Mth.floor(pos.y - 0.5);
+        for (int dy = 0; dy <= 2; dy++)
+            if (mc.level.getBlockState(BlockPos.containing(pos.x, y0 - dy + 0.5, pos.z)).is(BlockTags.ICE))
+                return y0 - dy;
         return y0;
     }
 
+    // ========== HUD (lewy górny róg) ==========
+    private void drawHud(GuiGraphics g) {
+        if (!active) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui) return;
+
+        int x = 6, y = 6;
+        int w = 118, h = 78;
+
+        // tło
+        g.fill(x, y, x + w, y + h, 0xC0101218);
+        g.fill(x, y, x + w, y + 1, 0xFF3AA0FF);
+        g.fill(x, y + h - 1, x + w, y + h, 0xFF3AA0FF);
+
+        int ty = y + 5;
+        g.drawString(mc.font, "§bLodPilot §7[" + hudStatus + "]", x + 5, ty, 0xFFFFFF, false);
+        ty += 11;
+
+        // klawisze
+        String keys = String.format("§7W:%s §7S:%s §7A:%s §7D:%s",
+                hudUp ? "§a●" : "§8○",
+                hudDown ? "§c●" : "§8○",
+                hudLeft ? "§e●" : "§8○",
+                hudRight ? "§e●" : "§8○");
+        g.drawString(mc.font, keys, x + 5, ty, 0xFFFFFF, false);
+        ty += 11;
+
+        // kąt
+        String angCol = Math.abs(hudAngle) < 15 ? "§a" : Math.abs(hudAngle) < 40 ? "§e" : "§c";
+        g.drawString(mc.font, String.format("§7Kąt: %s%.1f°", angCol, hudAngle), x + 5, ty, 0xFFFFFF, false);
+        ty += 11;
+
+        // prędkość
+        double kmh = hudSpeed * 3.6; // 1 block ≈ 1 m
+        String spdCol = hudSpeed > 50 ? "§a" : hudSpeed > 20 ? "§e" : "§7";
+        g.drawString(mc.font, String.format("§7V: %s%.1f §7b/s", spdCol, hudSpeed), x + 5, ty, 0xFFFFFF, false);
+        ty += 10;
+        g.drawString(mc.font, String.format("§7   %s%.0f §7u/h", spdCol, kmh), x + 5, ty, 0xFFFFFF, false);
+        ty += 11;
+
+        // ścieżka
+        g.drawString(mc.font, "§7Trasa: §f" + path.size() + " §7pkt", x + 5, ty, 0xFFFFFF, false);
+    }
+
+    // ========== linia trasy ==========
     private void draw(WorldRenderContext ctx) {
-        if (!this.active || !this.showLine || this.path.size() < 2 || ctx.consumers() == null) {
-            return;
-        }
-        class_4587 stack = ctx.matrixStack();
-        class_243 cam = ctx.camera().method_19326();
-        class_4588 lines = ctx.consumers().getBuffer(class_1921.method_23594());
-        stack.method_22903();
-        stack.method_22904(-cam.field_1352, -cam.field_1351, -cam.field_1350);
-        class_4587.class_4665 pose = stack.method_23760();
-        for (int i = 1; i < this.path.size(); ++i) {
-            Node a = this.path.get(i - 1);
-            Node b = this.path.get(i);
-            float nx = b.x - a.x;
-            float nz = b.z - a.z;
-            float len = Math.max(0.001f, (float)Math.hypot(nx, nz));
-            for (Node n : new Node[]{a, b}) {
-                lines.method_56824(pose, (float)n.x + 0.5f, (float)this.lineY, (float)n.z + 0.5f).method_39415(-53200).method_60831(pose, nx / len, 0.0f, nz / len);
+        if (!active || !showLine || path.size() < 2 || ctx.consumers() == null) return;
+        PoseStack stack = ctx.matrixStack();
+        Vec3 cam = ctx.camera().getPosition();
+        VertexConsumer lines = ctx.consumers().getBuffer(RenderType.lines());
+        stack.pushPose();
+        stack.translate(-cam.x, -cam.y, -cam.z);
+        PoseStack.Pose pose = stack.last();
+        for (int i = 1; i < path.size(); i++) {
+            Node a = path.get(i - 1), b = path.get(i);
+            float nx = b.x - a.x, nz = b.z - a.z;
+            float len = Math.max(0.001f, (float) Math.hypot(nx, nz));
+            for (Node n : new Node[]{ a, b }) {
+                lines.addVertex(pose, n.x + 0.5f, (float) lineY, n.z + 0.5f)
+                        .setColor(0xFF00C8FF)
+                        .setNormal(pose, nx / len, 0, nz / len);
             }
         }
-        stack.method_22909();
+        stack.popPose();
     }
 
     private static long key(int x, int z) {
-        return (long)x << 32 | (long)z & 0xFFFFFFFFL;
+        return ((long) x << 32) | (z & 0xffffffffL);
     }
 
-    private boolean free(class_310 mc, Long2ByteOpenHashMap cache, int x, int z, int y) {
-        long k = LodPilot.key(x, z);
+    // ========== A* pathfinding ==========
+    private final class Search {
+        final Vec3 pos;
+        final int sx, sz, iceY;
+        final double fx, fz;
+        final Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
+        final PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::priority));
+        Node result;
+        double resultScore = -Double.MAX_VALUE;
+        int expanded;
+
+        Search(Vec3 pos, float yaw, int iceY) {
+            this.pos = pos;
+            this.iceY = iceY;
+            sx = Mth.floor(pos.x);
+            sz = Mth.floor(pos.z);
+            fx = -Math.sin(Math.toRadians(yaw));
+            fz = Math.cos(Math.toRadians(yaw));
+            best.defaultReturnValue(Double.MAX_VALUE);
+            result = new Node(sx, sz, 0, 0, null);
+            open.add(result);
+            best.put(key(sx, sz), 0.0);
+        }
+
+        boolean step(Minecraft mc, int budget) {
+            Long2ByteOpenHashMap cache = terrain, penalties = penaltyCache;
+            int done = 0;
+            while (!open.isEmpty() && expanded < MAX_NODES && done < budget) {
+                Node n = open.poll();
+                if (n.cost > best.get(key(n.x, n.z))) continue;
+                expanded++;
+                done++;
+
+                double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
+                double score = goal == null
+                        ? n.len + 0.6 * (dx * fx + dz * fz)
+                        : -Math.hypot(goal[0] - n.x, goal[1] - n.z);
+                if (score > resultScore) { result = n; resultScore = score; }
+                if (goal != null && n.x == goal[0] && n.z == goal[1]) {
+                    result = n;
+                    return true;
+                }
+
+                for (int ox = -1; ox <= 1; ox++) for (int oz = -1; oz <= 1; oz++) {
+                    if (ox == 0 && oz == 0) continue;
+                    int x = n.x + ox, z = n.z + oz;
+                    if (Math.abs(x - sx) > RANGE || Math.abs(z - sz) > RANGE) continue;
+                    if (!free(mc, cache, x, z, iceY)) continue;
+                    if (ox != 0 && oz != 0
+                            && (!free(mc, cache, x, n.z, iceY) || !free(mc, cache, n.x, z, iceY)))
+                        continue;
+                    double tx = x + 0.5 - pos.x, tz = z + 0.5 - pos.z;
+                    // nie zawracaj
+                    if (tx * fx + tz * fz < -1.2 && (goal == null || Math.hypot(tx, tz) < 10))
+                        continue;
+
+                    double cost = n.cost + Math.hypot(ox, oz)
+                            + penalty(mc, cache, penalties, x, z, iceY);
+                    // kara za ostre zakręty → gładka trasa
+                    if (n.parent != null) {
+                        int pox = n.x - n.parent.x, poz = n.z - n.parent.z;
+                        double turn = (pox * ox + poz * oz)
+                                / (Math.hypot(pox, poz) * Math.hypot(ox, oz) + 1e-6);
+                        if (turn < 0.5) cost += 1.6;
+                        if (turn < 0.1) cost += 2.8;
+                        if (turn < -0.3) cost += 5.5;
+                    }
+                    if (cost < best.get(key(x, z))) {
+                        best.put(key(x, z), cost);
+                        double h = goal == null
+                                ? -0.85 * (tx * fx + tz * fz)
+                                : Math.hypot(goal[0] - x, goal[1] - z);
+                        open.add(new Node(x, z, cost, cost + h, n, n.len + Math.hypot(ox, oz)));
+                    }
+                }
+            }
+            return open.isEmpty() || expanded >= MAX_NODES;
+        }
+
+        List<Node> build() {
+            LinkedList<Node> out = new LinkedList<>();
+            for (Node n = result; n != null; n = n.parent) out.addFirst(n);
+            return new ArrayList<>(out);
+        }
+    }
+
+    private boolean free(Minecraft mc, Long2ByteOpenHashMap cache, int x, int z, int y) {
+        long k = key(x, z);
         byte c = cache.get(k);
         if (c == 0) {
-            class_2338 ice = new class_2338(x, y, z);
-            class_2338 above = ice.method_10084();
-            c = (byte)(mc.field_1687.method_8320(ice).method_26164(class_3481.field_15467) && mc.field_1687.method_8320(above).method_26220((class_1922)mc.field_1687, above).method_1110() ? 1 : 2);
+            BlockPos ice = new BlockPos(x, y, z), above = ice.above();
+            c = (byte) (mc.level.getBlockState(ice).is(BlockTags.ICE)
+                    && mc.level.getBlockState(above).getCollisionShape(mc.level, above).isEmpty()
+                    ? 1 : 2);
             cache.put(k, c);
         }
         return c == 1;
     }
 
-    private double penalty(class_310 mc, Long2ByteOpenHashMap cache, Long2ByteOpenHashMap done, int x, int z, int y) {
-        long k = LodPilot.key(x, z);
-        if (done.containsKey(k)) {
-            return done.get(k);
-        }
+    private double penalty(Minecraft mc, Long2ByteOpenHashMap cache,
+                           Long2ByteOpenHashMap done, int x, int z, int y) {
+        long k = key(x, z);
+        if (done.containsKey(k)) return done.get(k);
         byte result = 0;
-        block0: for (int r = 1; r <= 3; ++r) {
-            for (int ox = -r; ox <= r; ++ox) {
-                for (int oz = -r; oz <= r; ++oz) {
-                    if (Math.max(Math.abs(ox), Math.abs(oz)) != r || this.free(mc, cache, x + ox, z + oz, y)) continue;
-                    result = (byte)(r == 1 ? 14 : (r == 2 ? 6 : 2));
-                    break block0;
-                }
-            }
-        }
-        done.put(k, result);
-        return result;
-    }
-
-    private final class Search {
-        final class_243 pos;
-        final int sx;
-        final int sz;
-        final int iceY;
-        final double fx;
-        final double fz;
-        final Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
-        final PriorityQueue<Node> open = new PriorityQueue<Node>(Comparator.comparingDouble(Node::priority));
-        Node result;
-        double resultScore = -1.7976931348623157E308;
-        int expanded;
-
-        Search(class_243 pos, float yaw, int iceY) {
-            this.pos = pos;
-            this.iceY = iceY;
-            this.sx = class_3532.method_15357((double)pos.field_1352);
-            this.sz = class_3532.method_15357((double)pos.field_1350);
-            this.fx = -Math.sin(Math.toRadians(yaw));
-            this.fz = Math.cos(Math.toRadians(yaw));
-            this.best.defaultReturnValue(Double.MAX_VALUE);
-            this.result = new Node(this.sx, this.sz, 0.0, 0.0, null);
-            this.open.add(this.result);
-            this.best.put(LodPilot.key(this.sx, this.sz), 0.0);
-        }
-
-        boolean step(class_310 mc, int budget) {
-            Long2ByteOpenHashMap cache = LodPilot.this.terrain;
-            Long2ByteOpenHashMap penalties = LodPilot.this.penaltyCache;
-            int done = 0;
-            while (!this.open.isEmpty() && this.expanded < 3200 && done < budget) {
-                double score;
-                Node n = this.open.poll();
-                if (n.cost > this.best.get(LodPilot.key(n.x, n.z))) continue;
-                ++this.expanded;
-                ++done;
-                double dx = (double)n.x + 0.5 - this.pos.field_1352;
-                double dz = (double)n.z + 0.5 - this.pos.field_1350;
-                double d = score = LodPilot.this.goal == null
-                        ? n.len + 0.55 * (dx * this.fx + dz * this.fz)   // stronger forward bias
-                        : -Math.hypot(LodPilot.this.goal[0] - n.x, LodPilot.this.goal[1] - n.z);
-                if (score > this.resultScore) {
-                    this.result = n;
-                    this.resultScore = score;
-                }
-                if (LodPilot.this.goal != null && n.x == LodPilot.this.goal[0] && n.z == LodPilot.this.goal[1]) {
-                    this.result = n;
-                    return true;
-                }
-                for (int ox = -1; ox <= 1; ++ox) {
-                    for (int oz = -1; oz <= 1; ++oz) {
-                        double cost;
-                        double tz;
-                        double tx;
-                        if (ox == 0 && oz == 0) continue;
-                        int x = n.x + ox;
-                        int z = n.z + oz;
-                        if (Math.abs(x - this.sx) > 128 || Math.abs(z - this.sz) > 128 || !LodPilot.this.free(mc, cache, x, z, this.iceY) || ox != 0 && oz != 0 && (!LodPilot.this.free(mc, cache, x, n.z, this.iceY) || !LodPilot.this.free(mc, cache, n.x, z, this.iceY)) || (tx = (double)x + 0.5 - this.pos.field_1352) * this.fx + (tz = (double)z + 0.5 - this.pos.field_1350) * this.fz < -1.5 && (LodPilot.this.goal == null || Math.hypot(tx, tz) < 8.0)) continue;
-                        // base movement + wall proximity
-                        cost = n.cost + Math.hypot(ox, oz) + LodPilot.this.penalty(mc, cache, penalties, x, z, this.iceY);
-                        // extra cost for sharp direction change (helps smoother entry into turns)
-                        if (n.parent != null) {
-                            int pox = n.x - n.parent.x;
-                            int poz = n.z - n.parent.z;
-                            // dot product of previous move and this move; negative = reverse-ish
-                            double turn = (pox * ox + poz * oz) / (Math.hypot(pox, poz) * Math.hypot(ox, oz) + 1e-6);
-                            if (turn < 0.4) cost += 2.2;      // ~70°+
-                            if (turn < 0.0) cost += 2.5;       // >90°
-                            if (turn < -0.3) cost += 5.0;      // reverse direction
-                        }
-                        if (!(cost < this.best.get(LodPilot.key(x, z)))) continue;
-                        this.best.put(LodPilot.key(x, z), cost);
-                        double h = LodPilot.this.goal == null ? 0.0 : Math.hypot(LodPilot.this.goal[0] - x, LodPilot.this.goal[1] - z);
-                        this.open.add(new Node(x, z, cost, cost + h, n, n.len + Math.hypot(ox, oz)));
+        search:
+        for (int r = 1; r <= 3; r++)
+            for (int ox = -r; ox <= r; ox++)
+                for (int oz = -r; oz <= r; oz++) {
+                    if (Math.max(Math.abs(ox), Math.abs(oz)) != r) continue;
+                    if (!free(mc, cache, x + ox, z + oz, y)) {
+                        result = (byte) (r == 1 ? 16 : r == 2 ? 7 : 2);
+                        break search;
                     }
                 }
-            }
-            return this.open.isEmpty() || this.expanded >= 3200;
-        }
-
-        List<Node> build() {
-            LinkedList<Node> out = new LinkedList<Node>();
-            Node n = this.result;
-            while (n != null) {
-                out.addFirst(n);
-                n = n.parent;
-            }
-            return new ArrayList<Node>(out);
-        }
-    }
-
-    private record Node(int x, int z, double cost, double priority, Node parent, double len) {
-        Node(int x, int z, double cost, double priority, Node parent) {
-            this(x, z, cost, priority, parent, 0.0);
-        }
+        done.put(k, result);
+        return result;
     }
 }
