@@ -57,7 +57,9 @@ public class LodPilot implements ClientModInitializer {
     private List<Node> routeFor = List.of();
     private double[] rx = new double[0], rz = new double[0], rs = new double[0];
 
-    private record Node(int x, int z, double cost, double priority, Node parent) {}
+    private record Node(int x, int z, double cost, double priority, Node parent, double len) {
+        Node(int x, int z, double cost, double priority, Node parent) { this(x, z, cost, priority, parent, 0); }
+    }
 
     @Override
     public void onInitializeClient() {
@@ -249,7 +251,7 @@ public class LodPilot implements ClientModInitializer {
     private void updateObstacles(Minecraft mc, AbstractBoat boat) {
         List<double[]> list = new ArrayList<>();
         Set<Integer> seen = new HashSet<>();
-        var box = boat.getBoundingBox().inflate(90);
+        var box = boat.getBoundingBox().inflate(160);
         for (AbstractBoat b : mc.level.getEntitiesOfClass(AbstractBoat.class, box, e -> e != boat))
             addObstacle(list, seen, b.getId(), b.getX(), b.getZ(), 0.8);
         for (var p : mc.level.getEntitiesOfClass(net.minecraft.world.entity.player.Player.class, box,
@@ -288,22 +290,39 @@ public class LodPilot implements ClientModInitializer {
             boolean thrust = up && Math.hypot(vx, vz) < maxV;
             double f = thrust ? 0.04 : (s != 0 ? 0.005 : 0);
             double rad = Math.toRadians(yaw);
-            vx += -Math.sin(rad) * f;
-            vz += Math.cos(rad) * f;
+            double sn = Math.sin(rad), cs = Math.cos(rad);
+            vx += -sn * f;
+            vz += cs * f;
+            double x0 = x, z0 = z;
             x += vx;
             z += vz;
             if (s != 0) soft += 0.06;                       // niepotrzebne skręcanie spowalnia
             int hit = hull(mc, x, z, yaw, iceY);
-            for (double[] o : obstacles) {                  // inne łódki i gracze
-                double d = Math.hypot(x - (o[0] + o[2] * (t + 1)), z - (o[1] + o[3] * (t + 1)));
+            if (hit != 2) {                                 // po drodze też sprawdzaj ściany (cienkie ściany przy dużej prędkości)
+                int steps = (int) Math.min(6, Math.ceil(Math.hypot(vx, vz)));
+                for (int k = 1; k < steps && hit != 2; k++) {
+                    double fk = (double) k / steps;
+                    if (!probe(mc, x0 + vx * fk, z0 + vz * fk, sn, cs, curSafety, iceY)) hit = 2;
+                }
+            }
+            for (double[] o : obstacles) {                  // inne łódki i gracze: najmniejsza odległość na odcinku
+                double d = segDist(x0 - (o[0] + o[2] * t), z0 - (o[1] + o[3] * t),
+                        x - (o[0] + o[2] * (t + 1)), z - (o[1] + o[3] * (t + 1)));
                 double hard = 0.8 + o[4];
                 if (d < hard) hit = 2;
-                else if (d < hard + 0.9) { soft += 3.0; if (hit == 0) hit = 1; }
+                else if (d < hard + 1.4) { soft += 4.0; if (hit == 0) hit = 1; }
             }
             if (hit == 2) return rate(x, z, yaw) - 400 + 2 * t - soft;
             if (hit == 1) soft += 2.0;
         }
         return rate(x, z, yaw) - soft - 0.3 * Math.abs(yawRate);
+    }
+
+    /** Najmniejsza odległość początku układu od odcinka a-b (położenie względne dwóch łódek). */
+    private static double segDist(double ax, double az, double bx, double bz) {
+        double dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        double u = l2 < 1e-9 ? 0 : Mth.clamp(-(ax * dx + az * dz) / l2, 0.0, 1.0);
+        return Math.hypot(ax + u * dx, az + u * dz);
     }
 
     /** 0 = czysto, 1 = blisko przeszkody, 2 = uderzenie. */
@@ -431,8 +450,9 @@ public class LodPilot implements ClientModInitializer {
                 done++;
 
                 double dx = n.x + 0.5 - pos.x, dz = n.z + 0.5 - pos.z;
+                // bez celu: wybierz miejsce najdalej na torze (długość drogi), a przód tylko rozstrzyga remisy
                 double score = goal == null
-                        ? dx * fx + dz * fz + 0.6 * Math.hypot(dx, dz)
+                        ? n.len + 0.25 * (dx * fx + dz * fz)
                         : -Math.hypot(goal[0] - n.x, goal[1] - n.z);
                 if (score > resultScore) { result = n; resultScore = score; }
                 if (goal != null && n.x == goal[0] && n.z == goal[1]) { result = n; return true; }
@@ -450,8 +470,8 @@ public class LodPilot implements ClientModInitializer {
                     double cost = n.cost + Math.hypot(ox, oz) + penalty(mc, cache, penalties, x, z, iceY);
                     if (cost < best.get(key(x, z))) {
                         best.put(key(x, z), cost);
-                        double h = goal == null ? -0.8 * (tx * fx + tz * fz) : Math.hypot(goal[0] - x, goal[1] - z);
-                        open.add(new Node(x, z, cost, cost + h, n));
+                        double h = goal == null ? 0 : Math.hypot(goal[0] - x, goal[1] - z);
+                        open.add(new Node(x, z, cost, cost + h, n, n.len + Math.hypot(ox, oz)));
                     }
                 }
             }
