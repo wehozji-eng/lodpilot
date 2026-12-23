@@ -1,38 +1,10 @@
 /*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap
- *  it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap
- *  net.fabricmc.api.ClientModInitializer
- *  net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
- *  net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper
- *  net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents
- *  net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext
- *  net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents
- *  net.minecraft.class_10255
- *  net.minecraft.class_1297
- *  net.minecraft.class_1657
- *  net.minecraft.class_1921
- *  net.minecraft.class_1922
- *  net.minecraft.class_2338
- *  net.minecraft.class_238
- *  net.minecraft.class_243
- *  net.minecraft.class_2561
- *  net.minecraft.class_304
- *  net.minecraft.class_310
- *  net.minecraft.class_3481
- *  net.minecraft.class_3532
- *  net.minecraft.class_3675$class_307
- *  net.minecraft.class_4587
- *  net.minecraft.class_4587$class_4665
- *  net.minecraft.class_4588
- *  net.minecraft.class_746
+ * LodPilot - fixed version
+ * Minecraft 1.21.4 Fabric (intermediary names)
  */
+
 package lodpilot;
 
-import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
