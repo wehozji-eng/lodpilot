@@ -21,6 +21,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.vehicle.AbstractBoat;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -342,9 +344,26 @@ public class LodPilot implements ClientModInitializer {
 
         updateObstacles(mc, boat);
 
+        // aktywne wyprzedzanie: jeśli ktoś jest z przodu – zejdź na bok
+        double fx = -Math.sin(Math.toRadians(course));
+        double fz = Math.cos(Math.toRadians(course));
+        for (double[] o : obstacles) {
+            double dx = o[0] - pos.x, dz = o[1] - pos.z;
+            double ahead = dx * fx + dz * fz;
+            double side = -dx * fz + dz * fx; // + = prawo
+            double dist = Math.hypot(dx, dz);
+            if (ahead > 0.5 && ahead < 18 && dist < 14) {
+                // zejdź na stronę z większym luzem (od przeciwnika)
+                float pass = (float) (side >= 0 ? -8 : 8); // na przeciwną stronę
+                course += Mth.clamp(pass * (1.0 - dist / 14.0), -4f, 4f);
+                hudStatus = "PASS";
+                break;
+            }
+        }
+
         float toAim = Mth.wrapDegrees((float) aimYaw - yaw);
         hudAngle = toAim;
-        hudStatus = "DRIVE";
+        if (!hudStatus.equals("PASS")) hudStatus = "DRIVE";
 
         // przy dużym błędzie kąta – nie gazuj pełno, tylko skręcaj
         if (Math.abs(toAim) > 55) {
@@ -439,9 +458,10 @@ public class LodPilot implements ClientModInitializer {
             int hit = hull(mc, x, z, yaw, iceY);
             for (double[] o : obstacles) {
                 double d = Math.hypot(x - (o[0] + o[2] * (t + 1)), z - (o[1] + o[3] * (t + 1)));
-                double hard = 0.75 + o[4];
+                double hard = 0.85 + o[4];
                 if (d < hard) hit = 2;
-                else if (d < hard + 1.1) { soft += 4.5; if (hit == 0) hit = 1; }
+                else if (d < hard + 1.4) { soft += 6.0; if (hit == 0) hit = 1; }
+                else if (d < hard + 2.5) soft += 2.0; // trzymanie dystansu / wyprzedzanie
             }
             if (hit == 2) return progress(x, z) - 420 + 2.2 * t - soft;
             if (hit == 1) soft += 2.5;
@@ -666,31 +686,90 @@ public class LodPilot implements ClientModInitializer {
         long k = key(x, z);
         byte c = cache.get(k);
         if (c == 0) {
-            BlockPos ice = new BlockPos(x, y, z), above = ice.above();
-            c = (byte) (mc.level.getBlockState(ice).is(BlockTags.ICE)
-                    && mc.level.getBlockState(above).getCollisionShape(mc.level, above).isEmpty()
-                    ? 1 : 2);
+            BlockPos ice = new BlockPos(x, y, z);
+            BlockPos above = ice.above();
+            BlockState iceState = mc.level.getBlockState(ice);
+            BlockState aboveState = mc.level.getBlockState(above);
+            // musi być lód + puste powietrze nad nim + zero niebezpiecznych bloków
+            boolean ok = iceState.is(BlockTags.ICE)
+                    && aboveState.getCollisionShape(mc.level, above).isEmpty()
+                    && !isDangerBlock(iceState)
+                    && !isDangerBlock(aboveState);
+            // sprawdź też sąsiadów 1x1 nad torem (czerwone bloki / magma z particles)
+            if (ok) {
+                for (int ox = -1; ox <= 1 && ok; ox++)
+                    for (int oz = -1; oz <= 1 && ok; oz++) {
+                        if (ox == 0 && oz == 0) continue;
+                        BlockState n = mc.level.getBlockState(new BlockPos(x + ox, y, z + oz));
+                        BlockState na = mc.level.getBlockState(new BlockPos(x + ox, y + 1, z + oz));
+                        if (isDangerBlock(n) || isDangerBlock(na)) ok = false;
+                    }
+            }
+            c = (byte) (ok ? 1 : 2);
             cache.put(k, c);
         }
         return c == 1;
     }
 
+    /** Magma (particles), ogień, lawy, kaktus, czerwone bloki – omijaj. */
+    private boolean isDangerBlock(BlockState s) {
+        if (s.isAir()) return false;
+        if (s.is(Blocks.MAGMA_BLOCK) || s.is(Blocks.FIRE) || s.is(Blocks.SOUL_FIRE)
+                || s.is(Blocks.LAVA) || s.is(Blocks.CACTUS)
+                || s.is(Blocks.SWEET_BERRY_BUSH) || s.is(Blocks.WITHER_ROSE)
+                || s.is(Blocks.CAMPFIRE) || s.is(Blocks.SOUL_CAMPFIRE)
+                || s.is(Blocks.REDSTONE_BLOCK) || s.is(Blocks.TNT))
+            return true;
+        // czerwone warianty popularnych bloków (bariery na torach)
+        if (s.is(Blocks.RED_WOOL) || s.is(Blocks.RED_CONCRETE) || s.is(Blocks.RED_CONCRETE_POWDER)
+                || s.is(Blocks.RED_TERRACOTTA) || s.is(Blocks.RED_STAINED_GLASS)
+                || s.is(Blocks.RED_STAINED_GLASS_PANE) || s.is(Blocks.RED_CARPET)
+                || s.is(Blocks.RED_BED) || s.is(Blocks.RED_BANNER)
+                || s.is(Blocks.RED_GLAZED_TERRACOTTA) || s.is(Blocks.RED_SHULKER_BOX)
+                || s.is(Blocks.RED_CANDLE) || s.is(Blocks.NETHER_WART_BLOCK)
+                || s.is(Blocks.REDSTONE_LAMP) || s.is(Blocks.CRIMSON_NYLIUM)
+                || s.is(Blocks.NETHERRACK) || s.is(Blocks.NETHER_BRICKS))
+            return true;
+        return false;
+    }
+
     private double penalty(Minecraft mc, Long2ByteOpenHashMap cache,
                            Long2ByteOpenHashMap done, int x, int z, int y) {
         long k = key(x, z);
-        if (done.containsKey(k)) return done.get(k);
-        byte result = 0;
-        search:
-        for (int r = 1; r <= 3; r++)
-            for (int ox = -r; ox <= r; ox++)
-                for (int oz = -r; oz <= r; oz++) {
-                    if (Math.max(Math.abs(ox), Math.abs(oz)) != r) continue;
-                    if (!free(mc, cache, x + ox, z + oz, y)) {
-                        result = (byte) (r == 1 ? 16 : r == 2 ? 7 : 2);
-                        break search;
+        double terrainPen;
+        if (done.containsKey(k)) {
+            terrainPen = done.get(k);
+        } else {
+            terrainPen = 0;
+            search:
+            for (int r = 1; r <= 3; r++)
+                for (int ox = -r; ox <= r; ox++)
+                    for (int oz = -r; oz <= r; oz++) {
+                        if (Math.max(Math.abs(ox), Math.abs(oz)) != r) continue;
+                        int nx = x + ox, nz = z + oz;
+                        if (!free(mc, cache, nx, nz, y)) {
+                            terrainPen = r == 1 ? 18 : r == 2 ? 8 : 3;
+                            break search;
+                        }
+                        BlockState st = mc.level.getBlockState(new BlockPos(nx, y + 1, nz));
+                        if (isDangerBlock(st)) {
+                            terrainPen = Math.max(terrainPen, r == 1 ? 24 : 12);
+                            break search;
+                        }
                     }
-                }
-        done.put(k, result);
-        return result;
+            done.put(k, (byte) Math.min(127, (int) terrainPen));
+        }
+        // dynamiczna kara za inne łódki (co tick) – wymusza wyprzedzanie zamiast jazdy z tyłu
+        double boatPen = 0;
+        for (double[] o : obstacles) {
+            // pozycja łódki za chwilę (predykcja)
+            double ox = o[0] + o[2] * 4;
+            double oz = o[1] + o[3] * 4;
+            double d = Math.hypot(x + 0.5 - ox, z + 0.5 - oz);
+            if (d < 2.2) boatPen += 14;
+            else if (d < 4.5) boatPen += 6;
+            else if (d < 7.5) boatPen += 2;
+        }
+        return terrainPen + boatPen;
     }
 }
