@@ -1,3 +1,8 @@
+// Error during conversion: Conversion failed: ReplicateError Details:
+title: Insufficient credit
+status: 402
+detail: Your account requires credit to run predictions.
+
 import os, json
 from discord_webhook import DiscordWebhook
 
