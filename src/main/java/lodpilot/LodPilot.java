@@ -1,7 +1,17 @@
 package lodpilot;
 
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.FabricCommandRegistrationCallback;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+// Uwaga: W 1.21.4 CommandSourceSource jest zwykle w net.minecraft.server.command lub podobnym miejscu, 
+// ale często wystarczy po prostu "CommandSource" lub import z fabric api.
+// Najbezpieczniejsza zmiana dla 1.21.4:
+
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import com.mojang.brigadier.context.CommandContext;
+import net.minecraft.server.command.ServerCommandSource; // Zamiast CommandSourceSource
+
+// Sygnatura metody może wymagać zmiany na:
+private void executeStolen(CommandContext<ServerCommandSource> context) {
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
