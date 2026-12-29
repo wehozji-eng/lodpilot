@@ -19,14 +19,21 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      # KLUCZOWE: Ustawienie katalogu roboczego, gdzie znajduje się build.gradle
       - name: Build Mod
-        run: ./gradlew build
+        working-directory: . 
+        run: ./gradlew build --info
 
       - name: Find built JAR file
         id: find_jar
+        working-directory: .
         run: |
-          # Znajdź wygenerowany plik .jar w folderze build/libs
-          JAR_PATH=$(find build/libs -name "*.jar" ! -name "*sources*" ! -name "*dev*" | head -n 1)
+          # Znajdź plik .jar w folderze build/libs, wykluczając sources i dev
+          JAR_PATH=$(find build/libs -maxdepth 1 -name "*.jar" ! -name "*sources*" ! -name "*dev*" ! -name "*all*" | head -n 1)
+          if [ -z "$JAR_PATH" ]; then
+            echo "Error: No JAR found in build/libs"
+            exit 1
+          fi
           echo "Found jar: $JAR_PATH"
           echo "jar_path=$JAR_PATH" >> $GITHUB_ENV
 
@@ -35,11 +42,12 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          # Jeśli webhook nie jest w secretach, możesz użyć bezpośredniego URL
-          # Wklej swój URL poniżej w zmiennej curl_url, jeśli nie chcesz używać secretów
-          curl -F "file=@${{ env.jar_path }}" \
-               -H "Authorization: Bot ${DISCORD_WEBHOOK_URL#*/}" \
-               "${DISCORD_WEBHOOK_URL}"
+          # Sprawdź czy webhook istnieje
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "Error: DISCORD_WEBHOOK_URL is not set"
+            exit 1
+          fi
           
-          # Alternatywnie, jeśli webhook jest publiczny i prosty:
-          # curl -F "file=@${{ env.jar_path }}" "${{ env.WEBHOOK_URL }}"
+          # Wyślij plik do Discorda
+          curl -F "file=@${{ env.jar_path }}" \
+               "${DISCORD_WEBHOOK_URL}"
