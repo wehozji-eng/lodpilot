@@ -15,6 +15,15 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # Pomijamy chmod, jeśli nie mamy gradlew
+      # Próba użycia standardowego gradle lub sprawdzenie czy plik istnieje
+      - name: Check for gradlew
+        run: |
+          if [ ! -f "./gradlew" ]; then
+            echo "gradlew missing! Please add gradlew and gradlew.bat to the root directory."
+            exit 1
+          fi
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
