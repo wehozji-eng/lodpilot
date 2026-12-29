@@ -56,4 +56,4 @@ task copyJarToLibs(type: Copy) {
     exclude "*-javadoc.jar"
 }
 
-tasks.named("build").finalizedBy("copyJarToLibs")
+tasks.named("build").configure { finalizedBy copyJarToLibs }
