@@ -4,24 +4,18 @@ plugins {
 }
 
 version = "1.0"
-group = "com.lodpilot.mod" // Change this to your package group if needed
+group = "com.lodpilot.mod"
 
 base {
     archivesBaseName = "lodpilot"
 }
 
-repositories {
-    // Add repositories here if you use other mods
-}
+repositories {}
 
 dependencies {
-    // Minecraft 1.21.4
     minecraft "com.mojang:minecraft:1.21.4"
     mappings "net.fabricmc:yarn:1.21.4+build.2:v2"
     modImplementation "net.fabricmc:fabric-loader:0.16.10"
-
-    // FABRIC API - THIS IS CRITICAL. 
-    // It includes the command APIs, text APIs, and brigadier utilities.
     modImplementation "net.fabricmc.fabric-api:fabric-api:0.115.1+1.21.4"
 }
 
@@ -36,13 +30,4 @@ processResources {
     filesMatching("fabric.mod.json") {
         expand "version": project.version
     }
-}
-
-publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            from components.java
-        }
-    }
-    repositories {}
 }
