@@ -1,28 +1,27 @@
 plugins {
-    id 'fabric-loom' version '1.9.2' // Upewnij się, że wersja loom jest aktualna
+    id 'fabric-loom' version '1.9.2'
     id 'maven-publish'
 }
 
 sourceCompatibility = JavaVersion.VERSION_17
 targetCompatibility = JavaVersion.VERSION_17
 
-archivesBaseName = project.archives_base_name // To naprawia błąd, definiując zmienną lokalnie jeśli nie istnieje
+archivesBaseName = project.archives_base_name
 
-// Zdefiniuj wersję i nazwę projektu w sposób bezpieczny dla nowych Gradle
+// Ustawienie wersji i grupy projektu
 version = "1.0"
-group = "com.example.lodpilot" // Zmień na swoją grupę, jeśli inną masz
+group = "com.example.lodpilot" // Zmień na swoją nazwę pakietu, jeśli inną używasz
 
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    // Zależności (np. minecraft, fabric api) - dostosuj do swoich potrzeb
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    // minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    // mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    // modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     
-    // Dodaj tu inne swoje zależności (mody, biblioteki)
+    // Dodaj tutaj swoje zależności (mody, biblioteki)
     // modImplementation "xyz.blahblah:some-mod:${project.some_mod_version}"
 }
 
@@ -37,14 +36,6 @@ processResources {
 jar {
     from("LICENSE") {
         rename { "${it}_${project.archives_base_name}" }
-    }
-}
-
-// Jeśli używasz sourceSets, upewnij się, że ścieżki są poprawne
-sourceSets {
-    main {
-        java.srcDirs "src/main/java"
-        resources.srcDirs "src/main/resources"
     }
 }
 
