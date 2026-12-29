@@ -1,5 +1,6 @@
 plugins {
-    id 'fabric-loom' version '1.7-SNAPSHOT' // Upewnij się, że ta wersja jest poprawna dla Twojej wersji MC
+    id 'fabric-loom' version '1.9-SNAPSHOT'
+    id 'maven-publish'
 }
 
 sourceCompatibility = JavaVersion.VERSION_21
@@ -10,16 +11,15 @@ version = project.mod_version
 group = project.maven_group
 
 repositories {
-    maven {
-        name = 'Fabric'
-        url = 'https://maven.fabricmc.net/'
-    }
-    mavenCentral()
+    // Dodaj tutaj inne repozytoria, jeśli potrzebujesz zewnętrznych modów
 }
 
 dependencies {
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    // To zmieniaj zgodnie z zależnościami Twojego moda
+    // Example:
+    // modImplementation "org.example:some-mod:1.0.0"
+    
+    // Fabric API jest wymagane dla większości modów
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 }
@@ -34,4 +34,14 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
     it.options.encoding = "UTF-8"
+}
+
+java {
+    withSourcesJar()
+}
+
+jar {
+    from("LICENSE") {
+        rename { "${it}_${project.archivesBaseName}" }
+    }
 }
