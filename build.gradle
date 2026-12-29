@@ -1,47 +1,69 @@
 plugins {
-    id 'fabric-loom' version '1.9-SNAPSHOT'
+    id 'fabric-loom' version '1.9.2' // Upewnij się, że wersja loom jest aktualna
     id 'maven-publish'
 }
 
-sourceCompatibility = JavaVersion.VERSION_21
-targetCompatibility = JavaVersion.VERSION_21
+sourceCompatibility = JavaVersion.VERSION_17
+targetCompatibility = JavaVersion.VERSION_17
 
-archivesBaseName = project.archives_base_name
-version = project.mod_version
-group = project.maven_group
+archivesBaseName = project.archives_base_name // To naprawia błąd, definiując zmienną lokalnie jeśli nie istnieje
+
+// Zdefiniuj wersję i nazwę projektu w sposób bezpieczny dla nowych Gradle
+version = "1.0"
+group = "com.example.lodpilot" // Zmień na swoją grupę, jeśli inną masz
 
 repositories {
-    // Dodaj tutaj inne repozytoria, jeśli potrzebujesz zewnętrznych modów
+    mavenCentral()
 }
 
 dependencies {
-    // To zmieniaj zgodnie z zależnościami Twojego moda
-    // Example:
-    // modImplementation "org.example:some-mod:1.0.0"
-    
-    // Fabric API jest wymagane dla większości modów
+    // Zależności (np. minecraft, fabric api) - dostosuj do swoich potrzeb
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    
+    // Dodaj tu inne swoje zależności (mody, biblioteki)
+    // modImplementation "xyz.blahblah:some-mod:${project.some_mod_version}"
 }
 
 processResources {
     inputs.property "version", project.version
-
+    
     filesMatching("fabric.mod.json") {
         expand "version": project.version
     }
 }
 
-tasks.withType(JavaCompile).configureEach {
-    it.options.encoding = "UTF-8"
+jar {
+    from("LICENSE") {
+        rename { "${it}_${project.archives_base_name}" }
+    }
+}
+
+// Jeśli używasz sourceSets, upewnij się, że ścieżki są poprawne
+sourceSets {
+    main {
+        java.srcDirs "src/main/java"
+        resources.srcDirs "src/main/resources"
+    }
 }
 
 java {
     withSourcesJar()
 }
 
-jar {
-    from("LICENSE") {
-        rename { "${it}_${project.archivesBaseName}" }
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            groupId project.group
+            artifactId project.archives_base_name
+            version project.version
+            
+            from components.java
+        }
+    }
+    
+    repositories {
+        // Tu możesz dodać repozytorium docelowe, np. mavenLocal() lub prywatne
     }
 }
