@@ -1,27 +1,28 @@
 plugins {
-    id 'fabric-loom' version '1.9-SNAPSHOT' // Używamy wersji SNAPSHOT dla 1.21.4
+    id 'fabric-loom' version '1.9-SNAPSHOT'
     id 'maven-publish'
 }
 
 version = "1.0"
-group = "com.lodpilot.mod" // Zmień na swoją grupę pakietu, jeśli chcesz
+group = "com.lodpilot.mod" // Change this to your package group if needed
 
 base {
-    archivesBaseName = "lodpilot" // To definiuje nazwę moda (plik .jar)
+    archivesBaseName = "lodpilot"
 }
 
 repositories {
-    // Dodaj tutaj inne repozytoria, jeśli potrzebujesz zewnętrznych modów
+    // Add repositories here if you use other mods
 }
 
 dependencies {
-    // Minecraft, Yarn mappings i Fabric Loader
+    // Minecraft 1.21.4
     minecraft "com.mojang:minecraft:1.21.4"
     mappings "net.fabricmc:yarn:1.21.4+build.2:v2"
     modImplementation "net.fabricmc:fabric-loader:0.16.10"
 
-    // Przykładowe zależności Fabric (opcjonalne, usuń jeśli nie potrzebujesz):
-    // modImplementation "net.fabricmc.fabric-api:fabric-api:0.110.0+1.21.4"
+    // FABRIC API - THIS IS CRITICAL. 
+    // It includes the command APIs, text APIs, and brigadier utilities.
+    modImplementation "net.fabricmc.fabric-api:fabric-api:0.115.1+1.21.4"
 }
 
 java {
@@ -32,13 +33,11 @@ java {
 
 processResources {
     inputs.property "version", project.version
-
     filesMatching("fabric.mod.json") {
         expand "version": project.version
     }
 }
 
-// Konfiguracja publishing (opcjonalna)
 publishing {
     publications {
         mavenJava(MavenPublication) {
