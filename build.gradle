@@ -3,28 +3,24 @@ plugins {
     id 'maven-publish'
 }
 
-version = project.mod_version ?: "1.0"
-group = project.maven_group ?: "com.lodpilot.mod"
+// Używamy domyślnych wartości, jeśli zmienna nie istnieje w gradle.properties
+version = project.findProperty('mod_version') ?: "1.0"
+group = project.findProperty('maven_group') ?: "com.lodpilot.mod"
 
 base {
     archivesBaseName = "lodpilot"
 }
 
-// --- KLUCZOWA NAPRAWA: DODANIE REPOZYTORIÓW ---
 repositories {
-    // To jest niezbędne, aby Loom mógł pobrać swoje zależności wewnętrzne i spakować mod poprawnie
     maven { url = 'https://maven.fabricmc.net/' }
     mavenCentral()
 }
 
 dependencies {
-    // To czego potrzebujesz do Minecrafta 1.21.4
     minecraft "com.mojang:minecraft:1.21.4"
     mappings "net.fabricmc:yarn:1.21.4+build.2:v2"
     modImplementation "net.fabricmc:fabric-loader:0.16.10"
-    // Fabric API jest zazwyczaj wymagane do poprawnego działania wielu mechanik, choć dla prostego moda może być opcjonalne.
-    // Dla bezpieczeństwa zostawiam je, ale jeśli chcesz minimalny mod, możesz to usunąć.
-    modImplementation "net.fabricmc.fabric-api:fabric-api:0.115.1+1.21.4" 
+    modImplementation "net.fabricmc.fabric-api:fabric-api:0.115.1+1.21.4"
 }
 
 java {
@@ -40,7 +36,6 @@ processResources {
     }
 }
 
-// Konfiguracja publishingu (opcjonalna, ale dobra praktyka)
 publishing {
     publications {
         mavenJava(MavenPublication) {
