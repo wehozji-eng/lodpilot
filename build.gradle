@@ -1,60 +1,49 @@
 plugins {
-    id 'fabric-loom' version '1.9.2'
+    id 'fabric-loom' version '1.9-SNAPSHOT' // Używamy wersji SNAPSHOT dla 1.21.4
     id 'maven-publish'
 }
 
-sourceCompatibility = JavaVersion.VERSION_17
-targetCompatibility = JavaVersion.VERSION_17
-
-archivesBaseName = project.archives_base_name
-
-// Ustawienie wersji i grupy projektu
 version = "1.0"
-group = "com.example.lodpilot" // Zmień na swoją nazwę pakietu, jeśli inną używasz
+group = "com.lodpilot.mod" // Zmień na swoją grupę pakietu, jeśli chcesz
+
+base {
+    archivesBaseName = "lodpilot" // To definiuje nazwę moda (plik .jar)
+}
 
 repositories {
-    mavenCentral()
+    // Dodaj tutaj inne repozytoria, jeśli potrzebujesz zewnętrznych modów
 }
 
 dependencies {
-    // minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    // mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-    // modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    
-    // Dodaj tutaj swoje zależności (mody, biblioteki)
-    // modImplementation "xyz.blahblah:some-mod:${project.some_mod_version}"
+    // Minecraft, Yarn mappings i Fabric Loader
+    minecraft "com.mojang:minecraft:1.21.4"
+    mappings "net.fabricmc:yarn:1.21.4+build.2:v2"
+    modImplementation "net.fabricmc:fabric-loader:0.16.10"
+
+    // Przykładowe zależności Fabric (opcjonalne, usuń jeśli nie potrzebujesz):
+    // modImplementation "net.fabricmc.fabric-api:fabric-api:0.110.0+1.21.4"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    withSourcesJar()
 }
 
 processResources {
     inputs.property "version", project.version
-    
+
     filesMatching("fabric.mod.json") {
         expand "version": project.version
     }
 }
 
-jar {
-    from("LICENSE") {
-        rename { "${it}_${project.archives_base_name}" }
-    }
-}
-
-java {
-    withSourcesJar()
-}
-
+// Konfiguracja publishing (opcjonalna)
 publishing {
     publications {
         mavenJava(MavenPublication) {
-            groupId project.group
-            artifactId project.archives_base_name
-            version project.version
-            
             from components.java
         }
     }
-    
-    repositories {
-        // Tu możesz dodać repozytorium docelowe, np. mavenLocal() lub prywatne
-    }
+    repositories {}
 }
