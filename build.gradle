@@ -6,35 +6,36 @@ plugins {
 version = project.mod_version
 group = project.maven_group
 
-// Poprawna konfiguracja nazwy jar-a dla Gradle 8.x i Loom 1.9+
-tasks.named('jar') {
-    from("LICENSE") {
-        rename { "${it}_${project.base.archivesName.get()}" }
-    }
-    
-    // Opcjonalnie: jeśli chcesz wymusić konkretną nazwę pliku wyjściowego
-    // archiveFileName.set("${project.archives_base_name}-${project.mod_version}.jar")
-}
-
 repositories {
-    // Dodaj repozytoria zewnętrznych bibliotek tutaj, jeśli są potrzebne
+    // Add repositories to download dependencies from
 }
 
 dependencies {
-    // Minecraft
+    // To change an see the latest versions, visit the Minecraft version index
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-    
-    // Fabric Loader
+    mappings "net.fabricmc:yarn:${project.versions.yarn}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-
-    // Fabric API (zazwyczaj wymagane przez większość modów)
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
 processResources {
     inputs.property "version", project.version
     filesMatching("fabric.mod.json") {
         expand "version": project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 21
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+jar {
+    from("LICENSE") {
+        rename { "${it}_${project.archivesBaseName}" }
     }
 }
