@@ -19,7 +19,7 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      # KLUCZOWE: Ustawienie katalogu roboczego, gdzie znajduje się build.gradle
+      # KLUCZOWE: Dodaj working-directory dla każdego kroku Gradla
       - name: Build Mod
         working-directory: . 
         run: ./gradlew build --info
@@ -28,8 +28,7 @@ jobs:
         id: find_jar
         working-directory: .
         run: |
-          # Znajdź plik .jar w folderze build/libs, wykluczając sources i dev
-          JAR_PATH=$(find build/libs -maxdepth 1 -name "*.jar" ! -name "*sources*" ! -name "*dev*" ! -name "*all*" | head -n 1)
+          JAR_PATH=$(find build/libs -maxdepth 1 -name "*.jar" ! -name "*sources*" ! -name "*dev*" | head -n 1)
           if [ -z "$JAR_PATH" ]; then
             echo "Error: No JAR found in build/libs"
             exit 1
@@ -42,12 +41,5 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          # Sprawdź czy webhook istnieje
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
-            echo "Error: DISCORD_WEBHOOK_URL is not set"
-            exit 1
-          fi
-          
-          # Wyślij plik do Discorda
           curl -F "file=@${{ env.jar_path }}" \
                "${DISCORD_WEBHOOK_URL}"
