@@ -6,18 +6,18 @@ plugins {
 version = project.mod_version
 group = project.maven_group
 
-// Używamy tasks.named('jar') zamiast base.archivesFileName
+// Poprawna konfiguracja nazwy jar-a dla Gradle 8.x i Loom 1.9+
 tasks.named('jar') {
     from("LICENSE") {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
     
-    // Opcjonalnie: zmiana nazwy pliku wyjściowego jeśli chcesz
+    // Opcjonalnie: jeśli chcesz wymusić konkretną nazwę pliku wyjściowego
     // archiveFileName.set("${project.archives_base_name}-${project.mod_version}.jar")
 }
 
 repositories {
-    // Dodaj repozytoria jeśli potrzebujesz dodatkowych bibliotek
+    // Dodaj repozytoria zewnętrznych bibliotek tutaj, jeśli są potrzebne
 }
 
 dependencies {
@@ -28,7 +28,7 @@ dependencies {
     // Fabric Loader
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
-    // Fabric API
+    // Fabric API (zazwyczaj wymagane przez większość modów)
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
@@ -38,5 +38,3 @@ processResources {
         expand "version": project.version
     }
 }
-
-// Usunąłem blok jar {}, bo przenieśliśmy logikę do tasks.named('jar') wyżej
