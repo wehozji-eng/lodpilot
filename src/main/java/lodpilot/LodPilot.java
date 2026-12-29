@@ -4,7 +4,11 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.FabricCommandRegistrationCallback;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
-import net.minecraft.text.Text;
+import net.minecraft.component.ComponentType;
+// Ale właściwie dla Text jest to:
+import net.minecraft.text.Text; 
+// Sprawdź, czy masz tę klasę dostępna. Jeśli nie, użyj:
+import net.minecraft.component.type.ComponentSection;
 import net.minecraft.util.Formatting;
 import okhttp3.*;
 import java.io.File;
