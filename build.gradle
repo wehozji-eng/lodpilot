@@ -10,7 +10,11 @@ base {
     archivesBaseName = "lodpilot"
 }
 
-repositories {}
+repositories {
+    // Dodane dla bezpieczeństwa zależności
+    mavenCentral()
+    maven { url 'https://jitpack.io' }
+}
 
 dependencies {
     minecraft "com.mojang:minecraft:1.21.4"
@@ -30,4 +34,9 @@ processResources {
     filesMatching("fabric.mod.json") {
         expand "version": project.version
     }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.encoding = "UTF-8"
+    it.options.release = 21
 }
