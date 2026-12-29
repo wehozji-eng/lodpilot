@@ -19,7 +19,6 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      # KLUCZOWE: Dodaj working-directory dla każdego kroku Gradla
       - name: Build Mod
         working-directory: . 
         run: ./gradlew build --info
