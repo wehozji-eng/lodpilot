@@ -3,7 +3,7 @@ plugins {
     id 'maven-publish'
 }
 
-// Używamy domyślnych wartości, jeśli zmienna nie istnieje w gradle.properties
+// Bezpieczne pobieranie wersji - jeśli nie ma w gradle.properties, używa domyślnej
 version = project.findProperty('mod_version') ?: "1.0"
 group = project.findProperty('maven_group') ?: "com.lodpilot.mod"
 
@@ -12,14 +12,21 @@ base {
 }
 
 repositories {
-    maven { url = 'https://maven.fabricmc.net/' }
     mavenCentral()
+    maven {
+        name = 'Fabric'
+        url = 'https://maven.fabricmc.net/'
+    }
 }
 
 dependencies {
+    // To zależy od twojej wersji MC! Upewnij się, że pasuje do twojego client'a.
+    // Poniższy przykład dla 1.21.x - zmień wersje minecraft/yarn/fabric-api jeśli masz inną wersję gry.
     minecraft "com.mojang:minecraft:1.21.4"
     mappings "net.fabricmc:yarn:1.21.4+build.2:v2"
     modImplementation "net.fabricmc:fabric-loader:0.16.10"
+    
+    // Dodaj fabric-api, bo często jest potrzebne nawet jeśli go nie używasz bezpośrednio (do kompatybilności)
     modImplementation "net.fabricmc.fabric-api:fabric-api:0.115.1+1.21.4"
 }
 
@@ -36,25 +43,15 @@ processResources {
     }
 }
 
-publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            artifact jar
-        }
-    }
-    repositories {
-        maven {
-            url = "${projectDir}/libs"
-        }
-    }
+tasks.withType(JavaCompile).configureEach {
+    it.options.encoding = "UTF-8"
 }
 
-task copyJarToLibs(type: Copy) {
+// Task kopiujący jar do folderu mods (opcjonalnie, ale wygodne)
+task copyJarToMods(type: Copy) {
     from("${buildDir}/libs")
-    into("${projectDir}/libs")
+    into("./mods") // Upewnij się, że folder 'mods' istnieje obok projektu
     include "*.jar"
     exclude "*-sources.jar"
     exclude "*-javadoc.jar"
 }
-
-tasks.named("build").configure { finalizedBy copyJarToLibs }
