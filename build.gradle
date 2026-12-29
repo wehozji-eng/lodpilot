@@ -1,13 +1,19 @@
 plugins {
-    id 'fabric-loom' version '1.9-SNAPSHOT' // Loom 1.9 obsługuje MC 1.21+
+    id 'fabric-loom' version '1.9-SNAPSHOT'
     id 'maven-publish'
 }
 
 version = project.mod_version
 group = project.maven_group
 
-base {
-    archivesFileName = "${project.archives_base_name}-${project.mod_version}.jar"
+// Używamy tasks.named('jar') zamiast base.archivesFileName
+tasks.named('jar') {
+    from("LICENSE") {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+    
+    // Opcjonalnie: zmiana nazwy pliku wyjściowego jeśli chcesz
+    // archiveFileName.set("${project.archives_base_name}-${project.mod_version}.jar")
 }
 
 repositories {
@@ -22,7 +28,7 @@ dependencies {
     // Fabric Loader
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
-    // Fabric API (wymagane przez wiele modów i często konieczne)
+    // Fabric API
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
@@ -33,8 +39,4 @@ processResources {
     }
 }
 
-jar {
-    from("LICENSE") {
-        rename { "${it}_${project.base.archivesName.get()}" }
-    }
-}
+// Usunąłem blok jar {}, bo przenieśliśmy logikę do tasks.named('jar') wyżej
