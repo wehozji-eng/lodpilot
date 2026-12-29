@@ -11,17 +11,18 @@ base {
 }
 
 repositories {
-    // Dodaj repozytoria zewnętrzne jeśli potrzebujesz innych bibliotek niż Fabric API
     mavenCentral()
 }
 
 dependencies {
-    // To jest Fabric API - zazwyczaj wymagane do stabilnej pracy moda
+    // Minecraft i Yarn Mappings
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    
+    // Loader
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     
-    // Przykładowe Fabric API (zmień wersję jeśli 0.110.0 nie pasuje do Twojej wersji loadera/fapi)
+    // Fabric API
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
