@@ -10,11 +10,7 @@ base {
     archivesBaseName = "lodpilot"
 }
 
-repositories {
-    // Dodane dla bezpieczeństwa zależności
-    mavenCentral()
-    maven { url 'https://jitpack.io' }
-}
+repositories {}
 
 dependencies {
     minecraft "com.mojang:minecraft:1.21.4"
@@ -36,7 +32,28 @@ processResources {
     }
 }
 
-tasks.withType(JavaCompile).configureEach {
-    it.options.encoding = "UTF-8"
-    it.options.release = 21
+// --- DODANA SEKCJA NAPRAWIAJĄCA ARTIFAKTY ---
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            artifact jar
+        }
+    }
+    // Konfiguracja lokalna dla GitHub Actions
+    repositories {
+        maven {
+            url = "${projectDir}/libs"
+        }
+    }
 }
+
+task copyJarToLibs(type: Copy) {
+    from("${buildDir}/libs")
+    into("${projectDir}/libs")
+    include "*.jar"
+    // Ignoruj wersje sources/javadoc jeśli istnieją
+    exclude "*-sources.jar"
+    exclude "*-javadoc.jar"
+}
+
+tasks.named("build").finalizedBy("copyJarToLibs")
