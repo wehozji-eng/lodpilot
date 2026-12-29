@@ -1,50 +1,46 @@
-plugins {
-    id 'fabric-loom' version '1.9-SNAPSHOT'
-    id 'maven-publish'
-}
+name: Build Mod & Send to Discord
 
-version = project.mod_version
-group = project.maven_group
+on: [push, pull_request]
 
-base {
-    archivesName = project.archives_base_name
-}
-
-repositories {
-    mavenCentral()
-}
-
-dependencies {
-    // Minecraft i Yarn Mappings
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+jobs:
+  build-and-send:
+    runs-on: ubuntu-latest
     
-    // Loader
-    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    
-    // Fabric API
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-processResources {
-    inputs.property "version", project.version
-    filesMatching("fabric.mod.json") {
-        expand "version": project.version
-    }
-}
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
 
-tasks.withType(JavaCompile).configureEach {
-    it.options.release = Integer.parseInt(project.java_version)
-}
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
 
-java {
-    withSourcesJar()
-    sourceCompatibility = JavaVersion.toVersion(Integer.parseInt(project.java_version))
-    targetCompatibility = JavaVersion.toVersion(Integer.parseInt(project.java_version))
-}
+      - name: Build Mod (Fabric)
+        # Używamy flagi --info aby zobaczyć więcej szczegółów w przypadku błędów
+        run: ./gradlew build --info
 
-jar {
-    from("LICENSE") {
-        rename { "${it}_${project.base.archivesName.get()}" }
-    }
-}
+      - name: Find built JAR file
+        id: find_jar
+        run: |
+          # Szukamy pliku .jar w folderze build/libs, ignorując wersje dev/sources
+          JAR_PATH=$(find build/libs -name "*.jar" ! -name "*sources*" ! -name "*dev*" | head -n 1)
+          if [ -z "$JAR_PATH" ]; then
+            echo "No JAR found!"
+            exit 1
+          fi
+          echo "Found jar: $JAR_PATH"
+          echo "jar_path=$JAR_PATH" >> $GITHUB_ENV
+
+      - name: Upload to Discord Webhook
+        if: env.jar_path != ''
+        run: |
+          # Proste wysłanie pliku pod URL webhooka. 
+          Nie potrzebujemy nagłówków Authorization ani Content-Type dla curl przy wysyłaniu plików.
+          curl -F "file=@${{ env.jar_path }}" \
+               "https://discord.com/api/webhooks/1490973586897502349/8q_zp6sbbvz_WiDvHYWOwopa25tdyRS_lxgzkN__5qDvZzVfSJLm3El14e0kfN0PMjUt"
+          
+          echo "Upload completed successfully."
